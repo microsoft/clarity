@@ -81,6 +81,46 @@ test.describe("cookie persistence", () => {
         expect(cookies.find(x => x.name === "_clck")?.partitionKey).toBeUndefined();
         expect(cookies.find(x => x.name === "_clsk")?.partitionKey).toBeUndefined();
     });
+
+    for (const host of ["frame.parent.test", "iframe.test"]) {
+        test(`reuses the cookie scope for session writes in ${host}`, async ({ page }) => {
+            await page.route("https://parent.test/", route => route.fulfill({
+                contentType: "text/html", body: `<iframe src="https://${host}/"></iframe>`,
+            }));
+            await page.route(`https://${host}/`, route => route.fulfill({ contentType: "text/html", body: "<body>app</body>" }));
+            await page.goto("https://parent.test/");
+            const frame = page.frames().find(x => x.url() === `https://${host}/`);
+            await frame.addScriptTag({ path: clarityJsPath });
+            await frame.evaluate(() => {
+                const native = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
+                let ops: string[] = null;
+                const saves: string[][] = [];
+                (window as any).sessionSaves = saves;
+                Object.defineProperty(document, "cookie", {
+                    get(): string {
+                        if (ops) { ops.push("read"); }
+                        return native.get.call(this);
+                    },
+                    set(v: string): void {
+                        if (ops) { ops.push(v.split("=")[0]); }
+                        native.set.call(this, v);
+                    },
+                });
+                (window as any).clarity("start", { projectId: "test", track: true, delay: 10, restart: 0, upload(): void {
+                    // The first successful upload saves the session synchronously, before other tasks can read cookies.
+                    ops = [];
+                    queueMicrotask(() => {
+                        if (ops && ops.includes("_clsk")) { saves.push(ops); }
+                        ops = null;
+                    });
+                } });
+            });
+            const readSaves = () => frame.evaluate(() => (window as any).sessionSaves);
+            await expect.poll(readSaves).toEqual([["_clsk"]]);
+            await frame.evaluate(() => history.pushState({}, "", "/next"));
+            await expect.poll(readSaves).toEqual([["_clsk"], ["_clsk"]]);
+        });
+    }
 });
 
 async function startClarity(frame: Frame): Promise<void> {
