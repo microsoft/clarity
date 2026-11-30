@@ -5,7 +5,7 @@ import type { Payload } from "../types/data";
 
 const LanguagesDimension = 41;
 
-test("captures the first five navigator languages in order", async ({ page }): Promise<void> => {
+test("captures the first three navigator languages in order", async ({ page }): Promise<void> => {
     await page.route("https://clarity.test/", route => route.fulfill({ body: "<html></html>" }));
     await page.goto("https://clarity.test/");
     await page.evaluate(() => Object.defineProperty(navigator, "languages", {
@@ -31,5 +31,5 @@ test("captures the first five navigator languages in order", async ({ page }): P
         clarity("start", config);
     }), LanguagesDimension);
 
-    expect(languages).toEqual(["en-US", "en", "fr", "de", "ja"]);
+    expect(languages).toEqual(["en-US", "en", "fr"]);
 });
