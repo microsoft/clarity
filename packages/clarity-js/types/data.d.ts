@@ -144,6 +144,9 @@ export const enum Metric {
      */
     InteractionNextPaint = 37,
     HistoryClear = 38,
+    /**
+     * @deprecated No longer tracking. Wire ID 39 remains reserved for legacy clients.
+     */
     AngularZone = 39,
     WebMcpDetected = 40,
     ArmArchitecture = 41,
