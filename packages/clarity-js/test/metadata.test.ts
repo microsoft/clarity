@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { join } from "path";
 import type { Config } from "../types/core";
-import type { DimensionData, Payload } from "../types/data";
+import type { DimensionData, MetricData, Payload } from "../types/data";
 
 const LanguageDimension = 9;
 const PageLanguageDimension = 16;
@@ -56,3 +56,38 @@ for (const scenario of [{ name: "empty", languages: [] }, { name: "unavailable",
         expect(result.errors).toEqual([]);
     });
 }
+
+test("does not emit AngularZone telemetry when Zone.js is present", async ({ page }): Promise<void> => {
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("https://clarity.test/", route => route.fulfill({ body: "<html></html>" }));
+    await page.goto("https://clarity.test/");
+    await page.evaluate(() => {
+        Reflect.set(window, "Zone", { __symbol__(method: string): string { return method; } });
+        Object.defineProperty(document, "modelContext", { value: {} });
+    });
+    await page.addScriptTag({ path: join(__dirname, "../build/clarity.min.js") });
+
+    const metrics = await page.evaluate(() => new Promise<MetricData>((resolve) => {
+        const clarity: unknown = Reflect.get(window, "clarity");
+        if (typeof clarity !== "function") { throw new Error("Clarity browser API was not loaded."); }
+        const config: Config = {
+            projectId: "angular-zone-test",
+            track: false,
+            lean: true,
+            delay: 100,
+            upload: (payload: string): void => {
+                const values: MetricData = {};
+                for (const event of (JSON.parse(payload) as Payload).a.filter(entry => entry[1] === 0)) {
+                    for (let i = 2; i < event.length; i += 2) { values[event[i] as number] = event[i + 1] as number; }
+                }
+                resolve(values);
+            }
+        };
+        clarity("start", config);
+    }));
+
+    expect(metrics[39]).toBeUndefined();
+    expect(metrics[40]).toBe(1);
+    expect(errors).toEqual([]);
+});

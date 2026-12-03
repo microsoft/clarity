@@ -1,4 +1,4 @@
-import { Constant as CoreConstant, Time } from "@clarity-types/core";
+import { Time } from "@clarity-types/core";
 import { BooleanFlag, ConsentData, ConsentSource, ConsentState, Constant, Dimension, Metadata, MetadataCallback, MetadataCallbackOptions, Metric, Session, Setting, User } from "@clarity-types/data";
 import * as clarity from "@src/clarity";
 import * as core from "@src/core";
@@ -58,13 +58,6 @@ export function start(): void {
   metric.max(Metric.Playback, BooleanFlag.False);
   metric.max(Metric.Electron, electron);
   metric.max(Metric.WebMcpDetected, webMcp() ? BooleanFlag.True : null);
-
-  const zone = (window as any)?.[CoreConstant.Zone];
-  const isZone = zone && CoreConstant.Symbol in zone;
-
-  if (isZone) {
-    metric.max(Metric.AngularZone, BooleanFlag.True);
-  }
 
   // Capture navigator specific dimensions
   if (navigator) {
