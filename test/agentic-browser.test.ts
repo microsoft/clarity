@@ -47,20 +47,15 @@ async function collect(page: Page): Promise<string[]> {
     await page.evaluate((): void => window.clarity("stop"));
     await page.waitForFunction("window.payloads.length > 0");
     const payloads = await page.evaluate((): string[] => window.payloads);
-    const eventSignals: string[] = [];
-    const dimensionSignals: string[] = [];
+    const signals: string[] = [];
     for (const payload of payloads.map((value: string): Data.DecodedPayload => decode(value))) {
-        for (const event of payload.agenticBrowser || []) {
-            eventSignals.push(event.data.signal.toString());
-        }
         for (const event of payload.dimension || []) {
             if (event.data && event.data[AgenticBrowserSignalDimension]) {
-                dimensionSignals.push(...event.data[AgenticBrowserSignalDimension]);
+                signals.push(...event.data[AgenticBrowserSignalDimension]);
             }
         }
     }
-    expect(eventSignals).toEqual(dimensionSignals);
-    return eventSignals;
+    return signals;
 }
 
 test.describe("Agentic browser presence", (): void => {

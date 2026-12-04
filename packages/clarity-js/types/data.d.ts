@@ -82,7 +82,6 @@ export const enum Event {
     Chat = 52,
     PointerDown = 53,
     WebMcp = 54,
-    AgenticBrowser = 55,
 
     // Apps specific events
     WebViewDiscover = 100,
@@ -251,10 +250,6 @@ export const enum AgenticBrowserSignal {
     ClaudeAgentGlowBorder = 1,
     ClaudePhantomCursor = 5,
     CodexAgentOverlayRoot = 6
-}
-
-export interface AgenticBrowserData {
-    signal: AgenticBrowserSignal;
 }
 
 export const enum GCMConsent {
