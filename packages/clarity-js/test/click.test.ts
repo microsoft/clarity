@@ -198,6 +198,36 @@ test.describe("pending click shutdown", () => {
     });
 
     for (const bundle of ["clarity.min.js", "clarity.extended.js", "clarity.insight.js"]) {
+        test(`${bundle} limit-triggered shutdown drains each pending click once`, async ({ page }) => {
+            const errors: string[] = [];
+            page.on("pageerror", error => errors.push(error.message));
+            await page.route(origin, route => route.fulfill({ contentType: "text/html", body: html }));
+            await page.goto(origin);
+            await page.addScriptTag({ path: join(__dirname, "../build", bundle) });
+            const payloads = await page.evaluate(async () => {
+                const api: unknown = Reflect.get(window, "clarity");
+                if (typeof api !== "function") { throw new Error("Clarity browser API was not loaded."); }
+                const output: Payload[] = [];
+                api("start", {
+                    projectId: "click-test", track: false, delay: 60000,
+                    upload: (payload: string): void => { output.push(JSON.parse(payload)); }
+                });
+                await new Promise(resolve => window.setTimeout(resolve, 0));
+                api("pause");
+                document.querySelector("#public").dispatchEvent(new MouseEvent("click", { bubbles: true, view: window }));
+                document.querySelector("#masked").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, view: window }));
+                const now = performance.now.bind(performance);
+                Object.defineProperty(performance, "now", { value: (): number => now() + 3 * 60 * 60 * 1000 });
+                api("resume");
+                await Promise.resolve();
+                await Promise.resolve();
+                return output;
+            });
+            expect(payloads[payloads.length - 1].e[9]).toBe(1);
+            expect(clicks(payloads).map(event => event[1])).toEqual([clickEvent, contextMenuEvent]);
+            expect(errors).toEqual([]);
+        });
+
         test(`${bundle} flushes clicks paused through the public API`, async ({ page }) => {
             await page.setContent(html);
             await page.addScriptTag({ path: join(__dirname, "../build", bundle) });
