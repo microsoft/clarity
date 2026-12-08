@@ -58,7 +58,9 @@ export default async function (type: Event, ts: number = null): Promise<void> {
             break;
         case Event.Click:
         case Event.ContextMenu:
-            for (let entry of click.state) {
+            while (click.state.length > 0) {
+                // Remove the entry before queue() can trigger a nested shutdown flush.
+                let entry = click.state.shift();
                 let cTarget = metadata(entry.data.target as Node, entry.event, entry.data.text);
                 tokens = [entry.time, entry.event];
                 let cHash = cTarget.hash ? cTarget.hash.join(Constant.Dot) : Constant.Empty;
@@ -74,10 +76,9 @@ export default async function (type: Event, ts: number = null): Promise<void> {
                 );
                 tokens.push(cTarget.region || Constant.Empty);
                 tokens.push(entry.data.detail);
-                queue(tokens);
                 timeline.track(entry.time, entry.event, cHash, entry.data.x, entry.data.y, entry.data.reaction, entry.data.context);
+                queue(tokens);
             }
-            click.reset();
             break;
         case Event.Clipboard:
             for (let entry of clipboard.state) {
