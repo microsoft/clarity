@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, Page, test } from "@playwright/test";
 import { readFileSync } from "fs";
 import { join } from "path";
 
@@ -14,6 +14,8 @@ interface ConsentState {
     ad_Storage: string;
     analytics_Storage: string;
 }
+
+type ConsentWindow = typeof window & { clarity: (method: string, ...args: unknown[]) => void };
 
 /**
  * Standard result type for all consent tests.
@@ -80,6 +82,52 @@ function setupCookieMock(initialCookieValue?: string): void {
     });
 }
 
+async function startWithConsentCookie(page: Page, track: boolean, options: {
+    version?: number;
+    analytics?: number;
+    ads?: string;
+    separator?: string;
+    age?: number;
+} = {}): Promise<string> {
+    const expiry = Math.ceil((Date.now() + 31536e6) / 864e5) - (options.age ?? 0);
+    const parts = ["returning-user", options.version ?? 3, expiry.toString(36), options.analytics ?? 1, 2020];
+    if (options.ads !== undefined) { parts.push(options.ads); }
+    const value = parts.join(options.separator ?? "^");
+    await page.evaluate(setupCookieMock, `_clck=${encodeURIComponent(value)}; marketing_id=abc123`);
+    await page.evaluate((trackDefault) => {
+        const clarity = (window as ConsentWindow).clarity;
+        clarity("start", { projectId: "test", track: trackDefault, upload: false });
+    }, track);
+    return value;
+}
+
+function readConsentSnapshot(): { consent: ConsentState; parts: string[]; cookie: string; hasSession: boolean } {
+    const clarity = (window as ConsentWindow).clarity;
+    let status: ConsentState = null;
+    clarity("metadata", (_data: unknown, _upgrade: boolean, consent: ConsentState) => {
+        status = { ...consent };
+    }, false, false, true);
+    if (!status) { throw new Error("Clarity did not report consent"); }
+    const value = document.cookie.split("; ").find(entry => entry.startsWith("_clck="));
+    const cookie = value ? decodeURIComponent(value.substring("_clck=".length)) : "";
+    return { consent: status, parts: cookie ? cookie.split(/[\^|]/) : [], cookie, hasSession: document.cookie.includes("_clsk=") };
+}
+
+async function updateConsent(page: Page, consent: Partial<ConsentState>): Promise<void> {
+    await page.evaluate((update) => {
+        (window as ConsentWindow).clarity("consentv2", update);
+    }, consent);
+}
+
+async function restartForRenewal(page: Page): Promise<void> {
+    await page.clock.setFixedTime(new Date(await page.evaluate(() => Date.now() + 864e5)));
+    await page.evaluate(() => {
+        const clarity = (window as ConsentWindow).clarity;
+        clarity("stop");
+        clarity("start");
+    });
+}
+
 
 
 test.describe("consentv2 - Production API", () => {
@@ -96,6 +144,168 @@ test.describe("consentv2 - Production API", () => {
         await page.evaluate((code) => {
             eval(code);
         }, clarityJs);
+    });
+
+    test.describe("saved Ads consent", () => {
+        for (const scenario of [
+            { track: true, analytics: 1, ads: "0", separator: "^" },
+            { track: false, analytics: 1, ads: "0", separator: "^" },
+            { track: true, analytics: 0, ads: "0", separator: "^" },
+            { track: false, analytics: 1, ads: "1", separator: "^" },
+            { track: false, analytics: 0, ads: "1", separator: "|" }
+        ]) {
+            test(`restores saved Ads independently: ${JSON.stringify(scenario)}`, async ({ page }) => {
+                const cookie = await startWithConsentCookie(page, scenario.track, scenario);
+                const state = await page.evaluate(readConsentSnapshot);
+                expect(state.consent).toEqual({
+                    source: scenario.analytics || scenario.ads === "1" ? ConsentSource.Cookie : ConsentSource.Implicit,
+                    analytics_Storage: scenario.analytics || scenario.track ? Constant.Granted : Constant.Denied,
+                    ad_Storage: scenario.ads === "1" || scenario.track ? Constant.Granted : Constant.Denied
+                });
+                expect(state.cookie).toBe(cookie);
+            });
+        }
+
+        for (const track of [false, true]) {
+            test(`legacy v2 uses original Ads default: track=${track}`, async ({ page }) => {
+                await startWithConsentCookie(page, track, { version: 2, age: 2 });
+                const state = await page.evaluate(readConsentSnapshot);
+                expect(state.consent).toEqual({
+                    source: ConsentSource.Cookie,
+                    analytics_Storage: Constant.Granted,
+                    ad_Storage: track ? Constant.Granted : Constant.Denied
+                });
+                expect(state.parts).toHaveLength(6);
+                expect(state.parts[1]).toBe("3");
+                expect(state.parts[3]).toBe("1");
+                expect(state.parts[5]).toBe("0");
+            });
+        }
+
+        for (const scenario of [{ ads: undefined, track: false }, { ads: "1x", track: false }]) {
+            test(`missing or invalid Ads falls back to original default: ${JSON.stringify(scenario)}`, async ({ page }) => {
+                await startWithConsentCookie(page, scenario.track, { ads: scenario.ads, age: 2 });
+                const state = await page.evaluate(readConsentSnapshot);
+                expect(state.consent.analytics_Storage).toBe(Constant.Granted);
+                expect(state.consent.ad_Storage).toBe(scenario.track ? Constant.Granted : Constant.Denied);
+                expect(state.parts).toHaveLength(6);
+                expect(state.parts[1]).toBe("3");
+                expect(state.parts[5]).toBe("0");
+            });
+        }
+
+        test("migrates, persists Ads transitions, renews, and restores in a fresh instance", async ({ page }) => {
+            await startWithConsentCookie(page, false, { version: 2 });
+            for (const ad_Storage of [Constant.Granted, Constant.Denied]) {
+                await updateConsent(page, { ad_Storage, source: ConsentSource.GCM });
+                const state = await page.evaluate(readConsentSnapshot);
+                expect(state.consent).toEqual({
+                    source: ConsentSource.GCM,
+                    analytics_Storage: Constant.Granted,
+                    ad_Storage
+                });
+                expect(state.parts).toHaveLength(6);
+                expect(state.parts[0]).toBe("returning-user");
+                expect(state.parts[1]).toBe("3");
+                expect(state.parts[3]).toBe("1");
+                expect(state.parts[4]).toBe("2020");
+                expect(state.parts[5]).toBe(ad_Storage === Constant.Granted ? "1" : "0");
+                await restartForRenewal(page);
+                const renewed = await page.evaluate(readConsentSnapshot);
+                expect(renewed.consent.ad_Storage).toBe(ad_Storage);
+                expect(renewed.parts[2]).not.toBe(state.parts[2]);
+                expect(renewed.parts.filter((_part, index) => index !== 2)).toEqual(
+                    state.parts.filter((_part, index) => index !== 2)
+                );
+
+                await page.reload();
+                await page.evaluate(setupCookieMock, `_clck=${encodeURIComponent(renewed.cookie)}`);
+                await page.addScriptTag({ path: clarityJsPath });
+                await page.evaluate((trackDefault) => {
+                    (window as ConsentWindow).clarity("start", { projectId: "test", track: trackDefault, upload: false });
+                }, ad_Storage === Constant.Denied);
+                const restored = await page.evaluate(readConsentSnapshot);
+                expect(restored.consent).toEqual({
+                    source: ConsentSource.Cookie,
+                    analytics_Storage: Constant.Granted,
+                    ad_Storage: Constant.Granted
+                });
+                expect(restored.cookie).toBe(renewed.cookie);
+            }
+        });
+
+        test("Analytics-only updates write v3 without a saved Ads grant", async ({ page }) => {
+            await page.evaluate(setupCookieMock, "");
+            await page.evaluate(() => {
+                (window as ConsentWindow).clarity(
+                    "start", { projectId: "test", track: false, upload: false }
+                );
+            });
+            await updateConsent(page, { analytics_Storage: Constant.Granted });
+            const state = await page.evaluate(readConsentSnapshot);
+            expect(state.consent.ad_Storage).toBe(Constant.Denied);
+            expect(state.consent.analytics_Storage).toBe(Constant.Granted);
+            expect(state.parts).toHaveLength(6);
+            expect(state.parts[1]).toBe("3");
+            expect(state.parts[3]).toBe("1");
+            expect(state.parts[5]).toBe("0");
+        });
+
+        for (const analytics of [0, 1]) {
+            test(`Ads-only changes preserve the saved Analytics flag: ${analytics}`, async ({ page }) => {
+                await startWithConsentCookie(page, true, { analytics, ads: "1" });
+                for (const ad_Storage of [Constant.Denied, Constant.Granted]) {
+                    await updateConsent(page, { ad_Storage });
+                    const state = await page.evaluate(readConsentSnapshot);
+                    expect(state.consent.analytics_Storage).toBe(Constant.Granted);
+                    expect(state.consent.ad_Storage).toBe(ad_Storage);
+                    expect(state.parts[3]).toBe("" + analytics);
+                    expect(state.parts[5]).toBe(ad_Storage === Constant.Granted ? "1" : "0");
+                }
+                await updateConsent(page, { analytics_Storage: Constant.Granted, ad_Storage: Constant.Denied });
+                expect((await page.evaluate(readConsentSnapshot)).parts[3]).toBe("1");
+            });
+        }
+
+        test("initial default grants write v3 without persisting an Ads grant", async ({ page }) => {
+            await page.evaluate(setupCookieMock, "");
+            await page.evaluate(() => {
+                (window as ConsentWindow).clarity("start", { projectId: "test", track: true, upload: false });
+            });
+            const state = await page.evaluate(readConsentSnapshot);
+            expect(state.consent.ad_Storage).toBe(Constant.Granted);
+            expect(state.parts).toHaveLength(6);
+            expect(state.parts[1]).toBe("3");
+            expect(state.parts[3]).toBe("0");
+            expect(state.parts[5]).toBe("0");
+        });
+
+        test("identical and empty signals do not newly persist grants or change the Analytics flag", async ({ page }) => {
+            const cookie = await startWithConsentCookie(page, true, { version: 2, analytics: 0 });
+            await updateConsent(page, { analytics_Storage: Constant.Granted });
+            expect((await page.evaluate(readConsentSnapshot)).cookie).toBe(cookie);
+            await updateConsent(page, { ad_Storage: Constant.Granted });
+            expect((await page.evaluate(readConsentSnapshot)).cookie).toBe(cookie);
+            await updateConsent(page, {});
+            const state = await page.evaluate(readConsentSnapshot);
+            expect(state.cookie).toBe(cookie);
+            expect(state.consent.analytics_Storage).toBe(Constant.Granted);
+            expect(state.consent.ad_Storage).toBe(Constant.Granted);
+            expect(state.parts[3]).toBe("0");
+        });
+
+        test("Analytics denial deletes v3 user and session cookies without changing omitted Ads", async ({ page }) => {
+            await startWithConsentCookie(page, false, { ads: "1" });
+            await page.evaluate(() => { document.cookie = "_clsk=session^0^1^1^test"; });
+            await updateConsent(page, { analytics_Storage: Constant.Denied });
+            await page.evaluate(() => new Promise<void>(resolve => {
+                (window as ConsentWindow).clarity("metadata", () => resolve(), false, false, true);
+            }));
+            const state = await page.evaluate(readConsentSnapshot);
+            expect(state.consent.ad_Storage).toBe(Constant.Granted);
+            expect(state.cookie).toBe("");
+            expect(state.hasSession).toBe(false);
+        });
     });
 
     // ========================
@@ -258,7 +468,7 @@ test.describe("consentv2 - Production API", () => {
         // Verify consent was read from cookie
         expect(consentResult.consent).not.toBeNull();
         expect(consentResult.consent.source).toBe(ConsentSource.Cookie);
-        expect(consentResult.consent.ad_Storage).toBe(Constant.Granted);
+        expect(consentResult.consent.ad_Storage).toBe(Constant.Denied);
         expect(consentResult.consent.analytics_Storage).toBe(Constant.Granted);
         // Cookie should still exist
         expect(consentResult.hasClckCookie).toBe(true);
