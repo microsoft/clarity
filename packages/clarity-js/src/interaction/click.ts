@@ -237,5 +237,6 @@ export function reset(): void {
 }
 
 export function stop(): void {
-    reset();
+    // Flush pending clicks before DOM/privacy metadata and upload are reset.
+    if (state.length > 0) { encode(Event.Click); }
 }

@@ -31,8 +31,8 @@ export function start(): void {
 }
 
 export function stop(): void {
-    tlStop();
     clkStop();
+    tlStop();
     cbStop();
     ptrStop();
     inpStop();
