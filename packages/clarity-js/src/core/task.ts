@@ -64,18 +64,21 @@ function run(): void {
     if (entry) {
         activeTask = entry;
         entry.task().then((): void => {
-            // Skip resolve() if the page context changed, but always free activeTask and drain
-            // the queue — otherwise a stale entry pins activeTask and wedges the scheduler.
+            // A reset may already have started another page's task. Only release the entry we still own.
             let stale = entry.id !== metadata.id();
             if (!stale) { entry.resolve(); }
-            activeTask = null;
-            run();
+            if (activeTask === entry) {
+                activeTask = null;
+                run();
+            }
         }).catch((error: Error): void => {
-            // Same invariant: always free activeTask and drain, regardless of page context.
+            // A stale failure must not release another page's active task either.
             let stale = entry.id !== metadata.id();
             if (!stale && error) { internal.log(Code.RunTask, Severity.Warning, error.name, error.message, error.stack); }
-            activeTask = null;
-            run();
+            if (activeTask === entry) {
+                activeTask = null;
+                run();
+            }
         });
     }
 }
@@ -91,7 +94,7 @@ export function state(timer: Timer): Task {
 }
 
 export function start(timer: Timer): void {
-    tracker[key(timer)] = { start: performance.now(), calls: 0, yield: Setting.LongTask };
+    tracker[key(timer)] = { start: performance.now(), calls: 0, yield: timer.budget || Setting.LongTask };
 }
 
 function restart(timer: Timer): void {
@@ -126,7 +129,9 @@ export async function suspend(timer: Timer): Promise<Task> {
     if (id in tracker) {
         stop(timer);
         // some customer polyfills for requestIdleCallback return null 
-        tracker[id].yield = (await wait())?.timeRemaining() || Setting.LongTask;
+        let remaining = (await wait())?.timeRemaining() || Setting.LongTask;
+        if (!(id in tracker)) { return Task.Stop; }
+        tracker[id].yield = Math.min(remaining, timer.budget || remaining);
         restart(timer);
     }
     // After we are done with suspending task, ensure that we are still operating in the right context

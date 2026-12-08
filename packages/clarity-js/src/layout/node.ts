@@ -216,7 +216,7 @@ export default function (node: Node, source: Source, timestamp: number): Node {
     return child;
 }
 
-function observe(root: Document | ShadowRoot): void {
+export function observe(root: Document | ShadowRoot): void {
     if (domHas(root) || event.has(root)) { return; }
     mutation.observe(root); // Observe mutations for this root node
     interaction.observe(root); // Observe interactions for this root node

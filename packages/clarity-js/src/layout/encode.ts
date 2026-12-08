@@ -108,6 +108,7 @@ export default async function (type: Event, timer: Timer = null, ts: number = nu
                         }
                     }
                 }
+                if (task.state(timer) === Task.Stop) { break; }
                 if (type === Event.Mutation) { baseline.activity(eventTime); }
                 queue(tokenize(tokens), !config.lean);
             }
