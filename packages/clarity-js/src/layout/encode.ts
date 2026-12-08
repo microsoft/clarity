@@ -132,10 +132,7 @@ function size(value: NodeValue): number[] {
 }
 
 function attribute(key: string, value: string, privacy: Privacy, tag: string): string {
-    if (key === Constant.Href && tag === Constant.LinkTag) {
-        return key + "=" + value;
-    }
-    if (key === Constant.WixMeshId && privacy === Privacy.TextImage && !config.content) {
+    if (key === Constant.WixMeshId || (key === Constant.Href && tag === Constant.LinkTag)) {
         return key + "=" + value;
     }
     return key + "=" + scrub.text(value, key.indexOf(Constant.DataAttribute) === 0 ? Constant.DataAttribute : key, privacy);

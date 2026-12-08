@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { join } from "path";
 import type { Config } from "../types/core";
 import type { Event, Payload, Token } from "../types/data";
@@ -18,26 +19,34 @@ type CaptureWindow = typeof window & {
 };
 
 test("Strict masking preserves data-mesh-id but still masks other content", async ({ page }) => {
+    await expectMeshPreserved(page, false);
+});
+
+test("explicit masking in Balanced mode also preserves data-mesh-id", async ({ page }) => {
+    await expectMeshPreserved(page, true);
+});
+
+async function expectMeshPreserved(page: Page, content: boolean): Promise<void> {
     await page.route("**/*", async route => {
         if (route.request().url() !== origin) {
             await route.abort();
             return;
         }
         await route.fulfill({ contentType: "text/html", body: `<!doctype html>
-            <div class="grid" data-mesh-id="${mesh}" data-example="${arbitrary}">
+            <div class="grid" data-mesh-id="${mesh}" data-example="${arbitrary}"${content ? " data-clarity-mask" : ""}>
                 <section>${text}<img src="${image}"></section>
             </div>` });
     });
     await page.goto(origin);
     await page.addScriptTag({ path: join(__dirname, "..", "build", "clarity.min.js") });
-    await page.evaluate(() => {
+    await page.evaluate(captureContent => {
         const capture = window as CaptureWindow;
         capture.payloads = [];
         capture.clarity("start", {
-            projectId: "test", track: false, content: false, delay: 50,
+            projectId: "test", track: false, content: captureContent, delay: 50,
             upload: (payload: string): void => { capture.payloads.push(JSON.parse(payload)); }
         });
-    });
+    }, content);
 
     const events = (event: Event): Promise<Token[]> => page.evaluate((type: Event) => {
         const payloads = (window as CaptureWindow).payloads;
@@ -55,4 +64,4 @@ test("Strict masking preserves data-mesh-id but still masks other content", asyn
     const changed = "updated-layout";
     await page.locator(".grid").evaluate((element, value) => element.setAttribute("data-mesh-id", value), changed);
     await expect.poll(() => events(mutation)).toContain(`data-mesh-id=${changed}`);
-});
+}
