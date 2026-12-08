@@ -252,6 +252,22 @@ test.describe("consentv2 - Production API", () => {
             expect(state.parts[5]).toBe("0");
         });
 
+        for (const analytics of [0, 1]) {
+            test(`Ads-only changes preserve the saved Analytics flag: ${analytics}`, async ({ page }) => {
+                await startWithConsentCookie(page, true, { analytics, ads: "1" });
+                for (const ad_Storage of [Constant.Denied, Constant.Granted]) {
+                    await updateConsent(page, { ad_Storage });
+                    const state = await page.evaluate(readConsentSnapshot);
+                    expect(state.consent.analytics_Storage).toBe(Constant.Granted);
+                    expect(state.consent.ad_Storage).toBe(ad_Storage);
+                    expect(state.parts[3]).toBe("" + analytics);
+                    expect(state.parts[5]).toBe(ad_Storage === Constant.Granted ? "1" : "0");
+                }
+                await updateConsent(page, { analytics_Storage: Constant.Granted, ad_Storage: Constant.Denied });
+                expect((await page.evaluate(readConsentSnapshot)).parts[3]).toBe("1");
+            });
+        }
+
         test("initial default grants write v3 without persisting an Ads grant", async ({ page }) => {
             await page.evaluate(setupCookieMock, "");
             await page.evaluate(() => {

@@ -204,7 +204,12 @@ export function consentv2(consentState: ConsentState = defaultStatus, source: nu
 
   if (core.active() && consentData.analytics_Storage) {
     config.track = true;
-    track(user(), BooleanFlag.True, typeof consentState.ad_Storage === "string" ? consentData.ad_Storage : null);
+    // Only save supplied consent signals, not tag defaults: cookie flags are unchanged if permission was not supplied to api
+    track(
+      user(),
+      typeof consentState.analytics_Storage === "string" ? consentData.analytics_Storage : null,
+      typeof consentState.ad_Storage === "string" ? consentData.ad_Storage : null
+    );
     dimension.log(Dimension.TabId, tab());
     save();
   }
@@ -331,7 +336,7 @@ function num(string: string, base: number = 10): number {
 }
 
 function user(): User {
-  let output: User = { id: shortid(), version: 0, expiry: null, consent: BooleanFlag.False, dob: 0, adsConsent: null };
+  let output: User = { id: shortid(), version: 0, expiry: null, consent: BooleanFlag.False, dob: 0, adsConsent: BooleanFlag.False };
   let cookie = getCookie(Constant.CookieKey, !config.includeSubdomains);
   if (cookie && cookie.length > 0) {
     // Splitting and looking up first part for forward compatibility, in case we wish to store additional information in a cookie
@@ -343,7 +348,7 @@ function user(): User {
     // Check if we have explicit consent to track this user
     if (parts.length > 3 && num(parts[3]) === 1) { output.consent = BooleanFlag.True; }
     if (parts.length > 4 && num(parts[1]) > 1) { output.dob = num(parts[4]); }
-    if (output.version >= 3 && (parts[5] === "0" || parts[5] === "1")) { output.adsConsent = num(parts[5]); }
+    if (parts.length > 5 && output.version >= 3 && num(parts[5]) === 1) { output.adsConsent = BooleanFlag.True; }
     // Set track configuration to true for this user if we have explicit consent, regardless of project setting
     config.track = config.track || output.consent === BooleanFlag.True;
     // Get user id from cookie only if we tracking is enabled, otherwise fallback to a random id
