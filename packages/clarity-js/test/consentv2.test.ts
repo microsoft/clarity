@@ -120,7 +120,7 @@ async function updateConsent(page: Page, consent: Partial<ConsentState>): Promis
 }
 
 async function restartForRenewal(page: Page): Promise<void> {
-    await page.clock.setFixedTime(new Date(Date.now() + 864e5));
+    await page.clock.setFixedTime(new Date(await page.evaluate(() => Date.now() + 864e5)));
     await page.evaluate(() => {
         const clarity = (window as ConsentWindow).clarity;
         clarity("stop");
@@ -182,7 +182,7 @@ test.describe("consentv2 - Production API", () => {
             });
         }
 
-        for (const scenario of [{ ads: undefined, track: false }, { ads: "2", track: true }]) {
+        for (const scenario of [{ ads: undefined, track: false }, { ads: "1x", track: false }]) {
             test(`missing or invalid Ads falls back to original default: ${JSON.stringify(scenario)}`, async ({ page }) => {
                 await startWithConsentCookie(page, scenario.track, { ads: scenario.ads, age: 2 });
                 const state = await page.evaluate(readConsentSnapshot);
@@ -210,29 +210,28 @@ test.describe("consentv2 - Production API", () => {
                 expect(state.parts[3]).toBe("1");
                 expect(state.parts[4]).toBe("2020");
                 expect(state.parts[5]).toBe(ad_Storage === Constant.Granted ? "1" : "0");
-            }
-            const before = await page.evaluate(readConsentSnapshot);
-            await restartForRenewal(page);
-            const renewed = await page.evaluate(readConsentSnapshot);
-            expect(renewed.consent.ad_Storage).toBe(Constant.Denied);
-            expect(renewed.parts[2]).not.toBe(before.parts[2]);
-            expect(renewed.parts.filter((_part, index) => index !== 2)).toEqual(
-                before.parts.filter((_part, index) => index !== 2)
-            );
+                await restartForRenewal(page);
+                const renewed = await page.evaluate(readConsentSnapshot);
+                expect(renewed.consent.ad_Storage).toBe(ad_Storage);
+                expect(renewed.parts[2]).not.toBe(state.parts[2]);
+                expect(renewed.parts.filter((_part, index) => index !== 2)).toEqual(
+                    state.parts.filter((_part, index) => index !== 2)
+                );
 
-            await page.reload();
-            await page.evaluate(setupCookieMock, `_clck=${encodeURIComponent(renewed.cookie)}`);
-            await page.addScriptTag({ path: clarityJsPath });
-            await page.evaluate(() => {
-                (window as ConsentWindow).clarity("start", { projectId: "test", track: true, upload: false });
-            });
-            const restored = await page.evaluate(readConsentSnapshot);
-            expect(restored.consent).toEqual({
-                source: ConsentSource.Cookie,
-                analytics_Storage: Constant.Granted,
-                ad_Storage: Constant.Granted
-            });
-            expect(restored.cookie).toBe(renewed.cookie);
+                await page.reload();
+                await page.evaluate(setupCookieMock, `_clck=${encodeURIComponent(renewed.cookie)}`);
+                await page.addScriptTag({ path: clarityJsPath });
+                await page.evaluate((trackDefault) => {
+                    (window as ConsentWindow).clarity("start", { projectId: "test", track: trackDefault, upload: false });
+                }, ad_Storage === Constant.Denied);
+                const restored = await page.evaluate(readConsentSnapshot);
+                expect(restored.consent).toEqual({
+                    source: ConsentSource.Cookie,
+                    analytics_Storage: Constant.Granted,
+                    ad_Storage: Constant.Granted
+                });
+                expect(restored.cookie).toBe(renewed.cookie);
+            }
         });
 
         test("Analytics-only updates write v3 without a saved Ads grant", async ({ page }) => {

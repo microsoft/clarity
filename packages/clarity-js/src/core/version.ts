@@ -1,2 +1,2 @@
-let version = "0.8.83-beta";
+let version = "0.8.84-beta";
 export default version;

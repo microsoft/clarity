@@ -348,7 +348,7 @@ function user(): User {
     // Check if we have explicit consent to track this user
     if (parts.length > 3 && num(parts[3]) === 1) { output.consent = BooleanFlag.True; }
     if (parts.length > 4 && num(parts[1]) > 1) { output.dob = num(parts[4]); }
-    if (parts.length > 5 && output.version >= 3 && num(parts[5]) === 1) { output.adsConsent = BooleanFlag.True; }
+    if (parts.length > 5 && output.version >= 3 && parts[5] === "1") { output.adsConsent = BooleanFlag.True; }
     // Set track configuration to true for this user if we have explicit consent, regardless of project setting
     config.track = config.track || output.consent === BooleanFlag.True;
     // Get user id from cookie only if we tracking is enabled, otherwise fallback to a random id
