@@ -77,6 +77,7 @@ export const enum Constant {
     Period = ".",
     Comma = ",",
     DataAttribute = "data-",
+    WixMeshId = "data-mesh-id",
     MaskData = "data-clarity-mask",
     UnmaskData = "data-clarity-unmask",
     RegionData = "data-clarity-region",

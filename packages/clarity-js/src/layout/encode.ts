@@ -96,7 +96,7 @@ export default async function (type: Event, timer: Timer = null, ts: number = nu
                                 case "attributes":
                                     for (let attr in data[key]) {
                                         if (data[key][attr] !== undefined) {
-                                            tokens.push(attribute(attr, data[key][attr], privacy, value));
+                                            tokens.push(attribute(attr, data[key][attr], privacy, data.tag));
                                         }
                                     }
                                     break;
@@ -131,30 +131,12 @@ function size(value: NodeValue): number[] {
     return value.metadata.size;
 }
 
-function attribute(key: string, value: string, privacy: Privacy, node: NodeValue): string {
-    if (key === Constant.Href && node.data.tag === Constant.LinkTag) {
+function attribute(key: string, value: string, privacy: Privacy, tag: string): string {
+    if (key === Constant.Href && tag === Constant.LinkTag) {
         return key + "=" + value;
     }
-    if (key === "data-mesh-id" && privacy === Privacy.TextImage && !config.content && wixMeshId(value, node)) {
+    if (key === Constant.WixMeshId && privacy === Privacy.TextImage && !config.content) {
         return key + "=" + value;
     }
     return key + "=" + scrub.text(value, key.indexOf(Constant.DataAttribute) === 0 ? Constant.DataAttribute : key, privacy);
-}
-
-function wixMeshId(value: string, node: NodeValue): boolean {
-    const testId = "data-testid";
-    const parent = dom.getValue(node.parent);
-    const parentAttrs = parent?.data.attributes;
-    // Wix selectors need these values, but Strict must not capture any data beyond the recorded container ID.
-    switch (node.data.attributes[testId]) {
-        case "inline-content":
-            const parentId = parentAttrs?.[Constant.Id];
-            return !!parentId && value === parentId + "inlineContent";
-        case "mesh-container-content":
-            const containerId = parentAttrs?.[testId] === "inline-content"
-                ? dom.getValue(parent.parent)?.data.attributes?.[Constant.Id] : null;
-            return !!containerId && value === containerId + "inlineContent-gridContainer";
-        default:
-            return false;
-    }
 }
