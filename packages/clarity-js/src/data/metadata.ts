@@ -80,8 +80,8 @@ export function start(): void {
   // If consent status is not already set, initialize it based on project configuration. Otherwise, use the existing consent status.
   if (consentStatus === null) {
     consentStatus = {
-      source: u.consent || u.adsConsent !== null ? ConsentSource.Cookie : ConsentSource.Implicit,
-      ad_Storage: (u.adsConsent === null ? defaultTrack : u.adsConsent) ? Constant.Granted : Constant.Denied,
+      source: u.consent || u.adsConsent === BooleanFlag.True ? ConsentSource.Cookie : ConsentSource.Implicit,
+      ad_Storage: u.adsConsent === BooleanFlag.True || defaultTrack ? Constant.Granted : Constant.Denied,
       analytics_Storage: config.track ? Constant.Granted : Constant.Denied,
     };
   }
@@ -294,8 +294,7 @@ function track(u: User, analyticsConsent: BooleanFlag = null, adsConsent: Boolea
   // To avoid cookie churn, write user id cookie only once every day
   if (u.expiry === null || Math.abs(end - u.expiry) >= Setting.CookieInterval ||
     u.consent !== analyticsConsent || u.dob !== dob || u.adsConsent !== adsConsent) {
-    let cookieParts = [data.userId, adsConsent === null ? 2 : Setting.CookieVersion, end.toString(36), analyticsConsent, dob];
-    if (adsConsent !== null) { cookieParts.push(adsConsent); }
+    let cookieParts = [data.userId, Setting.CookieVersion, end.toString(36), analyticsConsent, dob, adsConsent ?? BooleanFlag.False];
     setCookie(Constant.CookieKey, cookieParts.join(COOKIE_SEP), Setting.Expire);
   }
 }

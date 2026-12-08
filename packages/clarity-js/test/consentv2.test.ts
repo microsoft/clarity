@@ -149,6 +149,8 @@ test.describe("consentv2 - Production API", () => {
     test.describe("saved Ads consent", () => {
         for (const scenario of [
             { track: true, analytics: 1, ads: "0", separator: "^" },
+            { track: false, analytics: 1, ads: "0", separator: "^" },
+            { track: true, analytics: 0, ads: "0", separator: "^" },
             { track: false, analytics: 1, ads: "1", separator: "^" },
             { track: false, analytics: 0, ads: "1", separator: "|" }
         ]) {
@@ -156,9 +158,9 @@ test.describe("consentv2 - Production API", () => {
                 const cookie = await startWithConsentCookie(page, scenario.track, scenario);
                 const state = await page.evaluate(readConsentSnapshot);
                 expect(state.consent).toEqual({
-                    source: ConsentSource.Cookie,
+                    source: scenario.analytics || scenario.ads === "1" ? ConsentSource.Cookie : ConsentSource.Implicit,
                     analytics_Storage: scenario.analytics || scenario.track ? Constant.Granted : Constant.Denied,
-                    ad_Storage: scenario.ads === "1" ? Constant.Granted : Constant.Denied
+                    ad_Storage: scenario.ads === "1" || scenario.track ? Constant.Granted : Constant.Denied
                 });
                 expect(state.cookie).toBe(cookie);
             });
@@ -173,9 +175,10 @@ test.describe("consentv2 - Production API", () => {
                     analytics_Storage: Constant.Granted,
                     ad_Storage: track ? Constant.Granted : Constant.Denied
                 });
-                expect(state.parts).toHaveLength(5);
-                expect(state.parts[1]).toBe("2");
+                expect(state.parts).toHaveLength(6);
+                expect(state.parts[1]).toBe("3");
                 expect(state.parts[3]).toBe("1");
+                expect(state.parts[5]).toBe("0");
             });
         }
 
@@ -185,8 +188,9 @@ test.describe("consentv2 - Production API", () => {
                 const state = await page.evaluate(readConsentSnapshot);
                 expect(state.consent.analytics_Storage).toBe(Constant.Granted);
                 expect(state.consent.ad_Storage).toBe(scenario.track ? Constant.Granted : Constant.Denied);
-                expect(state.parts).toHaveLength(5);
-                expect(state.parts[1]).toBe("2");
+                expect(state.parts).toHaveLength(6);
+                expect(state.parts[1]).toBe("3");
+                expect(state.parts[5]).toBe("0");
             });
         }
 
@@ -210,6 +214,7 @@ test.describe("consentv2 - Production API", () => {
             const before = await page.evaluate(readConsentSnapshot);
             await restartForRenewal(page);
             const renewed = await page.evaluate(readConsentSnapshot);
+            expect(renewed.consent.ad_Storage).toBe(Constant.Denied);
             expect(renewed.parts[2]).not.toBe(before.parts[2]);
             expect(renewed.parts.filter((_part, index) => index !== 2)).toEqual(
                 before.parts.filter((_part, index) => index !== 2)
@@ -219,18 +224,18 @@ test.describe("consentv2 - Production API", () => {
             await page.evaluate(setupCookieMock, `_clck=${encodeURIComponent(renewed.cookie)}`);
             await page.addScriptTag({ path: clarityJsPath });
             await page.evaluate(() => {
-                (window as ConsentWindow).clarity("start", { projectId: "test", track: false, upload: false });
+                (window as ConsentWindow).clarity("start", { projectId: "test", track: true, upload: false });
             });
             const restored = await page.evaluate(readConsentSnapshot);
             expect(restored.consent).toEqual({
                 source: ConsentSource.Cookie,
                 analytics_Storage: Constant.Granted,
-                ad_Storage: Constant.Denied
+                ad_Storage: Constant.Granted
             });
             expect(restored.cookie).toBe(renewed.cookie);
         });
 
-        test("Analytics-only updates stay v2 and retain Ads permission", async ({ page }) => {
+        test("Analytics-only updates write v3 without a saved Ads grant", async ({ page }) => {
             await page.evaluate(setupCookieMock, "");
             await page.evaluate(() => {
                 (window as ConsentWindow).clarity(
@@ -241,9 +246,23 @@ test.describe("consentv2 - Production API", () => {
             const state = await page.evaluate(readConsentSnapshot);
             expect(state.consent.ad_Storage).toBe(Constant.Denied);
             expect(state.consent.analytics_Storage).toBe(Constant.Granted);
-            expect(state.parts).toHaveLength(5);
-            expect(state.parts[1]).toBe("2");
+            expect(state.parts).toHaveLength(6);
+            expect(state.parts[1]).toBe("3");
             expect(state.parts[3]).toBe("1");
+            expect(state.parts[5]).toBe("0");
+        });
+
+        test("initial default grants write v3 without persisting an Ads grant", async ({ page }) => {
+            await page.evaluate(setupCookieMock, "");
+            await page.evaluate(() => {
+                (window as ConsentWindow).clarity("start", { projectId: "test", track: true, upload: false });
+            });
+            const state = await page.evaluate(readConsentSnapshot);
+            expect(state.consent.ad_Storage).toBe(Constant.Granted);
+            expect(state.parts).toHaveLength(6);
+            expect(state.parts[1]).toBe("3");
+            expect(state.parts[3]).toBe("0");
+            expect(state.parts[5]).toBe("0");
         });
 
         test("identical and empty signals do not newly persist grants or change the Analytics flag", async ({ page }) => {
