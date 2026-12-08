@@ -75,6 +75,7 @@ export interface TaskInfo {
 export interface Timer {
     id: string;
     cost: Data.Metric;
+    budget?: number; // Cooperative slice budget in milliseconds.
 }
 
 export interface RequestIdleCallbackOptions {
