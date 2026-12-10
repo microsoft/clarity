@@ -1,5 +1,6 @@
 import { Time } from "@clarity-types/core";
 import { Action } from "./agent";
+import { Action as WebMcpAction } from "./webmcp";
 export type Target = (number | Node);
 export type Token = (string | number | number[] | string[] | (string | number)[]);
 export type DecodedToken = (any | any[]);
@@ -80,6 +81,7 @@ export const enum Event {
     CustomElement = 51,
     Chat = 52,
     PointerDown = 53,
+    WebMcp = 54,
 
     // Apps specific events
     WebViewDiscover = 100,
@@ -142,6 +144,9 @@ export const enum Metric {
      */
     InteractionNextPaint = 37,
     HistoryClear = 38,
+    /**
+     * @deprecated No longer tracking. Wire ID 39 remains reserved for legacy clients.
+     */
     AngularZone = 39,
     WebMcpDetected = 40,
     ArmArchitecture = 41,
@@ -187,7 +192,9 @@ export const enum Dimension {
     TimezoneOffset = 35,
     Consent = 36,
     InteractionNextPaint = 37,
-    GlobalPrivacyControl = 38
+    GlobalPrivacyControl = 38,
+    PageHeadings = 40,
+    Languages = 41
     // 200-300 reserved for internal use
 }
 
@@ -268,6 +275,7 @@ export const enum Setting {
     RetryLimit = 1, // Maximum number of attempts to upload a payload before giving up
     PlaybackBytesLimit = 10 * 1024 * 1024, // 10MB
     CollectionLimit = 128, // Number of unique entries for dimensions
+    LanguageLimit = 3, // Maximum number of navigator.languages entries to collect
     ClickPrecision = 32767, // 2^15 - 1
     ClickParentTraversal = 10, // Maximum number of parent elements to traverse when computing relative click coordinates
     BoxPrecision = 100, // Up to 2 decimal points (e.g. 34.56)
@@ -345,6 +353,7 @@ export const enum Constant {
     Signal = "SIGNAL",
     Extract = "EXTRACT",
     Snapshot = "SNAPSHOT",
+    Headings = "HEADINGS",
     Module = "MODULE",
     UserHint = "userHint",
     UserType = "userType",
@@ -526,6 +535,11 @@ export interface VariableData {
 
 export interface ChatData {
     action: Action;
+}
+
+export interface WebMcpData {
+    action: WebMcpAction;
+    name: string | number | null;
 }
 
 // Eventually custom event can be expanded to contain more properties
