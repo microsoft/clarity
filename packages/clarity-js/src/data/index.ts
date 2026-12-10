@@ -13,7 +13,6 @@ import { start as upgrStart, stop as upgrStop } from "@src/data/upgrade";
 import { start as uplStart, stop as uplStop } from "@src/data/upload";
 import { start as varStart, stop as varStop, compute as varCompute } from "@src/data/variable";
 import { start as extStart, stop as extStop, compute as extCompute } from "@src/data/extract";
-import { start as cookStart, stop as cookStop } from "@src/data/cookie";
 export { event } from "@src/data/custom";
 export { consent, consentv2, metadata } from "@src/data/metadata";
 export { upgrade } from "@src/data/upgrade";
@@ -28,7 +27,6 @@ const modules: Module[] = [
     { start: varStart, stop: varStop },
     { start: limStart, stop: limStop },
     { start: sumStart, stop: sumStop },
-    { start: cookStart, stop: cookStop },
     { start: conStart, stop: conStop },
     { start: metaStart, stop: metaStop },
     { start: envStart, stop: envStop },
