@@ -57,7 +57,7 @@ export function setCookie(key: string, value: string, time: number): void {
       return;
     }
 
-    const labels = location.hostname.split(Constant.Dot);
+    const labels = location.hostname ? location.hostname.split(Constant.Dot) : [];
     const embedded = window.top !== window && location.protocol === "https:";
     // On deletion, expire every candidate: an absent value cannot prove which scope was used.
     for (let i = labels.length - 2; i >= 0; i--) {
