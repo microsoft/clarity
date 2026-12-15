@@ -1,0 +1,290 @@
+import { expect, Page, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import type { Token } from "../types/data";
+
+const source = readFileSync(resolve(__dirname, "../build/dynamic/clarity.webmcptools.js"), "utf8");
+const origin = "https://webmcp.test";
+const ATTRIBUTES = "[toolname],[tooldescription],[toolautosubmit],[data-clarity-webmcp],[toolparamdescription]";
+const SEARCH = { n: "search_books", d: "Search the book catalog.", f: "form.search", i: [["q", "Search keywords"]] };
+const SEARCH_FORM = `<form class="search"><input name="q"><button>Go</button></form>`;
+
+interface Fixture {
+  records: Token[][];
+  stops: (() => void)[];
+  queries: number;
+  observers: Map<MutationObserver, Node[]>;
+}
+
+declare global {
+  interface Window {
+    fixture: Fixture;
+  }
+}
+
+function encodeRules(rules: unknown): string {
+  return Buffer.from(JSON.stringify(rules)).toString("base64url");
+}
+
+async function setup(page: Page, body: string, path: string = "/contact"): Promise<void> {
+  await page.clock.install();
+  await page.route(`${origin}/**`, route => new URL(route.request().url()).pathname === "/clarity.webmcptools.js"
+    ? route.fulfill({ contentType: "text/javascript", body: source })
+    : route.fulfill({ contentType: "text/html", body: `<!doctype html><html><head></head><body>${body}</body></html>` }));
+  await page.addInitScript(() => {
+    const fixture: Fixture = window.fixture = { records: [], stops: [], queries: 0, observers: new Map() };
+    for (const prototype of [Document.prototype, Element.prototype]) {
+      const query = prototype.querySelectorAll;
+      prototype.querySelectorAll = function (this: ParentNode, selectors: string): NodeListOf<Element> {
+        fixture.queries++;
+        return query.call(this, selectors);
+      } as typeof query;
+    }
+    const observe = MutationObserver.prototype.observe;
+    const disconnect = MutationObserver.prototype.disconnect;
+    MutationObserver.prototype.observe = function (this: MutationObserver, target: Node, options?: MutationObserverInit): void {
+      // Playwright's injected script observes the document itself; the module only observes elements.
+      if (target !== document) { fixture.observers.set(this, (fixture.observers.get(this) || []).concat(target)); }
+      observe.call(this, target, options);
+    };
+    MutationObserver.prototype.disconnect = function (this: MutationObserver): void {
+      fixture.observers.delete(this);
+      disconnect.call(this);
+    };
+    Object.defineProperty(window, "clarity", {
+      value(command: string, argument: Token[] | ((...args: unknown[]) => void)): number | ((...args: unknown[]) => void) | undefined {
+        if (command === "time") { return 250; }
+        if (command === "register" && typeof argument === "function") { fixture.stops.push(argument); return undefined; }
+        if (command === "measure" && typeof argument === "function") { return argument; }
+        if (command === "queue" && Array.isArray(argument)) {
+          fixture.records.push(JSON.parse(JSON.stringify(argument)));
+          return undefined;
+        }
+        throw new Error(`Unsupported fixture Clarity command: ${command}`);
+      },
+    });
+  });
+  await page.goto(`${origin}${path}`);
+}
+
+async function load(page: Page, rules?: unknown, fragment?: string): Promise<void> {
+  const hash = fragment !== undefined ? `#${fragment}` : rules !== undefined ? `#${encodeRules(rules)}` : "";
+  await page.addScriptTag({ url: `${origin}/clarity.webmcptools.js${hash}` });
+}
+
+function state(page: Page): Promise<{ records: Token[][]; queries: number; observers: number; body: number; stops: number }> {
+  return page.evaluate(() => {
+    const f = window.fixture;
+    const targets = Array.from(f.observers.values());
+    return {
+      records: f.records,
+      queries: f.queries,
+      observers: f.observers.size,
+      body: targets.filter(list => list.indexOf(document.body) >= 0).length,
+      stops: f.stops.length,
+    };
+  });
+}
+
+function annotated(page: Page): Promise<string[]> {
+  return page.evaluate(() => Array.from(document.querySelectorAll("form[data-clarity-webmcp]")).map(form => form.id));
+}
+
+let browserOutput: string[];
+test.beforeEach(({ page }) => {
+  browserOutput = [];
+  page.on("console", message => browserOutput.push(message.text()));
+  page.on("pageerror", error => browserOutput.push(error.message));
+});
+test.afterEach(() => {
+  expect(browserOutput).toEqual([]);
+});
+
+test("(a) a non-matching URL does no DOM work", async ({ page }) => {
+  await setup(page, SEARCH_FORM, "/about/");
+  await load(page, { v: 1, r: [{ ...SEARCH, u: ["/contact", "/support/*"] }] });
+
+  expect(await state(page)).toEqual({ records: [], queries: 0, observers: 0, body: 0, stops: 0 });
+});
+
+for (const [name, fragment] of [["missing", undefined], ["empty", ""], ["invalid base64", "%%%"], ["non-JSON", "bm90IGpzb24"],
+  ["unknown version", encodeRules({ v: 2, r: [SEARCH] })], ["invalid rule", encodeRules({ v: 1, r: [{ ...SEARCH, i: [] }] })]]) {
+  test(`(b) a ${name} fragment does no DOM work and records nothing`, async ({ page }) => {
+    await setup(page, SEARCH_FORM);
+    await load(page, undefined, fragment);
+
+    expect(await state(page)).toEqual({ records: [], queries: 0, observers: 0, body: 0, stops: 0 });
+    expect(await page.evaluate(selector => document.querySelectorAll(selector).length, ATTRIBUTES)).toBe(0);
+  });
+}
+
+test("annotates a matching form with every WebMCP attribute", async ({ page }) => {
+  await setup(page, `<form id="s" class="search"><input name="q"><label><input type="radio" name="t" value="a">a</label>`
+    + `<input type="radio" name="t" value="b"></form>`, "/Support/Help/");
+  await load(page, { v: 1, r: [{ ...SEARCH, u: ["/support/*"], i: [["q", "Search keywords"], ["t", "Type"]] }] });
+
+  const form = await page.evaluate(() => {
+    const element = document.getElementById("s");
+    const radios = element.querySelectorAll("[name=t]");
+    return {
+      attributes: ["toolname", "tooldescription", "toolautosubmit", "data-clarity-webmcp"].map(name => element.getAttribute(name)),
+      query: element.querySelector("[name=q]").getAttribute("toolparamdescription"),
+      radios: [radios[0].getAttribute("toolparamdescription"), radios[1].getAttribute("toolparamdescription")],
+    };
+  });
+  expect(form).toEqual({
+    attributes: ["search_books", "Search the book catalog.", "", "1"],
+    query: "Search keywords",
+    radios: ["Type", null],
+  });
+  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"]]);
+});
+
+test("(c) a form inserted at +2s is annotated and the observer disconnects at the deadline", async ({ page }) => {
+  await setup(page, "<main></main>");
+  await load(page, { v: 1, r: [SEARCH] });
+  expect((await state(page)).body).toBe(1);
+
+  await page.clock.runFor(2000);
+  await page.evaluate(form => document.querySelector("main").insertAdjacentHTML("beforeend", form), SEARCH_FORM.replace("<form", `<form id="late"`));
+  await page.clock.runFor(200);
+  expect(await annotated(page)).toEqual(["late"]);
+  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"]]);
+
+  await page.clock.runFor(10000);
+  const after = await state(page);
+  expect(after.body).toBe(0);
+  expect(after.records).toEqual([[250, 54, 4, "search_books"]]);
+});
+
+test("a missing form records ToolNotFound at the deadline, without waiting for a click", async ({ page }) => {
+  await setup(page, "<main></main>");
+  await load(page, { v: 1, r: [SEARCH] });
+
+  await page.clock.runFor(10100);
+  expect(await state(page)).toMatchObject({ records: [[250, 54, 6, "search_books"]], body: 0 });
+  await page.mouse.click(1, 1);
+  expect((await state(page)).body).toBe(1);
+  await page.clock.runFor(5100);
+  expect(await state(page)).toMatchObject({ records: [[250, 54, 6, "search_books"]], body: 0 });
+});
+
+for (const delay of [0, 1000]) {
+  test(`a hidden modal form revealed ${delay} ms after a click records ToolNotFound then ToolAnnotated`, async ({ page }) => {
+    await setup(page, `<div id="modal" hidden>${SEARCH_FORM.replace("<form", `<form id="modal-form"`)}</div>`);
+    await page.evaluate(wait => document.addEventListener("click", () => {
+      const reveal = (): void => document.getElementById("modal").removeAttribute("hidden");
+      if (wait) { setTimeout(reveal, wait); } else { reveal(); }
+    }), delay);
+    await load(page, { v: 1, r: [SEARCH] });
+
+    await page.clock.runFor(10100);
+    expect(await annotated(page)).toEqual([]);
+    await page.mouse.click(1, 1);
+    await page.clock.runFor(5100);
+
+    expect(await annotated(page)).toEqual(["modal-form"]);
+    expect(await state(page)).toMatchObject({ records: [[250, 54, 6, "search_books"], [250, 54, 4, "search_books"]], body: 0 });
+  });
+}
+
+test("(d) a form replaced by a framework re-mount is annotated again", async ({ page }) => {
+  await setup(page, SEARCH_FORM.replace("<form", `<form id="first"`));
+  await load(page, { v: 1, r: [SEARCH] });
+  expect(await annotated(page)).toEqual(["first"]);
+
+  await page.evaluate(form => {
+    const container = document.createElement("div");
+    container.innerHTML = form;
+    document.getElementById("first").replaceWith(container.firstElementChild);
+  }, SEARCH_FORM.replace("<form", `<form id="second"`));
+  await page.clock.runFor(200);
+
+  expect(await annotated(page)).toEqual(["second"]);
+  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"]]);
+});
+
+test("(e) attributes stripped 4 times are re-applied 3 times, then ToolFrameworkConflict", async ({ page }) => {
+  await setup(page, SEARCH_FORM.replace("<form", `<form id="s"`));
+  await load(page, { v: 1, r: [SEARCH] });
+
+  const restored: (string | null)[] = [];
+  for (let i = 0; i < 4; i++) {
+    await page.evaluate(() => document.getElementById("s").removeAttribute("toolname"));
+    restored.push(await page.evaluate(() => document.getElementById("s").getAttribute("toolname")));
+  }
+
+  expect(restored).toEqual(["search_books", "search_books", "search_books", null]);
+  expect(await page.evaluate(selector => document.querySelectorAll(selector).length, ATTRIBUTES)).toBe(0);
+  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"], [250, 54, 8, "search_books"]]);
+});
+
+test("(f) a form with a native toolname is left untouched", async ({ page }) => {
+  await setup(page, SEARCH_FORM.replace("<form", `<form id="s" toolname="site_search"`));
+  await load(page, { v: 1, r: [SEARCH] });
+
+  expect(await page.evaluate(() => document.getElementById("s").outerHTML)).toBe(
+    `<form id="s" toolname="site_search" class="search"><input name="q"><button>Go</button></form>`);
+  expect((await state(page)).records).toEqual([[250, 54, 5, "search_books"]]);
+});
+
+test("(g) only the first verified form in document order is annotated", async ({ page }) => {
+  await setup(page, ["header", "mobile", "sidebar"].map(id => SEARCH_FORM.replace("<form", `<form id="${id}"`)).join(""));
+  await load(page, { v: 1, r: [SEARCH] });
+
+  expect(await annotated(page)).toEqual(["header"]);
+  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"]]);
+});
+
+for (const [name, body] of [
+  ["missing input", `<form class="search"><input name="query"></form>`],
+  ["unlisted required field", `<form class="search"><input name="q"><input name="company" required></form>`],
+  ["duplicate non-group input", `<form class="search"><input name="q"><input name="q"></form>`],
+]) {
+  test(`(h) a drifted form (${name}) is not annotated and records ToolDrift`, async ({ page }) => {
+    await setup(page, body);
+    await load(page, { v: 1, r: [SEARCH] });
+
+    expect(await page.evaluate(selector => document.querySelectorAll(selector).length, ATTRIBUTES)).toBe(0);
+    expect((await state(page)).records).toEqual([[250, 54, 7, "search_books"]]);
+  });
+}
+
+test("an invalid selector records ToolInvalidSelector", async ({ page }) => {
+  await setup(page, SEARCH_FORM);
+  await load(page, { v: 1, r: [{ ...SEARCH, f: "form[role=search]]" }] });
+
+  expect((await state(page)).records).toEqual([[250, 54, 9, "search_books"]]);
+});
+
+test("(i) stop disconnects every observer and removes every attribute Clarity added", async ({ page }) => {
+  await setup(page, SEARCH_FORM + `<form toolname="site_tool"></form>`);
+  await load(page, { v: 1, r: [SEARCH] });
+  expect(await page.evaluate(selector => document.querySelectorAll(selector).length, ATTRIBUTES)).toBe(3);
+  expect((await state(page)).observers).toBe(2);
+
+  await page.evaluate(() => window.fixture.stops.splice(0).forEach(stop => stop()));
+
+  expect((await state(page)).observers).toBe(0);
+  expect(await page.evaluate(selector => Array.from(document.querySelectorAll(selector)).map(e => e.outerHTML), ATTRIBUTES))
+    .toEqual([`<form toolname="site_tool"></form>`]);
+  await page.clock.runFor(20000);
+  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"]]);
+});
+
+test("(j) a second execution after restart reaches the same end state", async ({ page }) => {
+  await setup(page, SEARCH_FORM);
+  const rules = { v: 1, r: [SEARCH] };
+  await load(page, rules);
+  const first = await page.evaluate(() => document.body.innerHTML);
+  const firstState = await state(page);
+
+  await page.evaluate(() => window.fixture.stops.splice(0).forEach(stop => stop()));
+  await load(page, rules);
+
+  expect(await page.evaluate(() => document.body.innerHTML)).toBe(first);
+  const secondState = await state(page);
+  expect(secondState.observers).toBe(firstState.observers);
+  expect(secondState.stops).toBe(1);
+  expect(secondState.records).toEqual([[250, 54, 4, "search_books"], [250, 54, 4, "search_books"]]);
+});
