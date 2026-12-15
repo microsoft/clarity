@@ -295,12 +295,12 @@ function parse(src: string): Tool[] {
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) { bytes[i] = binary.charCodeAt(i); }
     const rules: ToolRules = JSON.parse(new TextDecoder().decode(bytes));
-    if (rules.v !== Setting.Version || !Array.isArray(rules.r)) { return tools; }
+    if (rules.v !== Setting.Version || !Array.isArray(rules.t)) { return tools; }
 
     const path = normalize(location.pathname);
     const names: string[] = [];
-    for (let i = 0; i < rules.r.length; i++) {
-      const rule = rules.r[i];
+    for (let i = 0; i < rules.t.length; i++) {
+      const rule = rules.t[i];
       if (valid(rule) && names.indexOf(rule.n) < 0 && (!rule.u || rule.u.some((u: string): boolean => matches(u, path)))) {
         names.push(rule.n);
         tools.push({ rule, decided: false, missing: false, closed: false, form: null, fields: [], guard: null, reapplied: 0 });

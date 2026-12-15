@@ -102,13 +102,13 @@ test.afterEach(() => {
 
 test("(a) a non-matching URL does no DOM work", async ({ page }) => {
   await setup(page, SEARCH_FORM, "/about/");
-  await load(page, { v: 1, r: [{ ...SEARCH, u: ["/contact", "/support/*"] }] });
+  await load(page, { v: 1, t: [{ ...SEARCH, u: ["/contact", "/support/*"] }] });
 
   expect(await state(page)).toEqual({ records: [], queries: 0, observers: 0, body: 0, stops: 0 });
 });
 
 for (const [name, fragment] of [["missing", undefined], ["empty", ""], ["invalid base64", "%%%"], ["non-JSON", "bm90IGpzb24"],
-  ["unknown version", encodeRules({ v: 2, r: [SEARCH] })], ["invalid rule", encodeRules({ v: 1, r: [{ ...SEARCH, i: [] }] })]]) {
+  ["unknown version", encodeRules({ v: 2, t: [SEARCH] })], ["invalid rule", encodeRules({ v: 1, t: [{ ...SEARCH, i: [] }] })]]) {
   test(`(b) a ${name} fragment does no DOM work and records nothing`, async ({ page }) => {
     await setup(page, SEARCH_FORM);
     await load(page, undefined, fragment);
@@ -121,7 +121,7 @@ for (const [name, fragment] of [["missing", undefined], ["empty", ""], ["invalid
 test("annotates a matching form with every WebMCP attribute", async ({ page }) => {
   await setup(page, `<form id="s" class="search"><input name="q"><label><input type="radio" name="t" value="a">a</label>`
     + `<input type="radio" name="t" value="b"></form>`, "/Support/Help/");
-  await load(page, { v: 1, r: [{ ...SEARCH, u: ["/support/*"], i: [["q", "Search keywords"], ["t", "Type"]] }] });
+  await load(page, { v: 1, t: [{ ...SEARCH, u: ["/support/*"], i: [["q", "Search keywords"], ["t", "Type"]] }] });
 
   const form = await page.evaluate(() => {
     const element = document.getElementById("s");
@@ -142,7 +142,7 @@ test("annotates a matching form with every WebMCP attribute", async ({ page }) =
 
 test("(c) a form inserted at +2s is annotated and the observer disconnects at the deadline", async ({ page }) => {
   await setup(page, "<main></main>");
-  await load(page, { v: 1, r: [SEARCH] });
+  await load(page, { v: 1, t: [SEARCH] });
   expect((await state(page)).body).toBe(1);
 
   await page.clock.runFor(2000);
@@ -159,7 +159,7 @@ test("(c) a form inserted at +2s is annotated and the observer disconnects at th
 
 test("a missing form records ToolNotFound at the deadline, without waiting for a click", async ({ page }) => {
   await setup(page, "<main></main>");
-  await load(page, { v: 1, r: [SEARCH] });
+  await load(page, { v: 1, t: [SEARCH] });
 
   await page.clock.runFor(10100);
   expect(await state(page)).toMatchObject({ records: [[250, 54, 6, "search_books"]], body: 0 });
@@ -176,7 +176,7 @@ for (const delay of [0, 1000]) {
       const reveal = (): void => document.getElementById("modal").removeAttribute("hidden");
       if (wait) { setTimeout(reveal, wait); } else { reveal(); }
     }), delay);
-    await load(page, { v: 1, r: [SEARCH] });
+    await load(page, { v: 1, t: [SEARCH] });
 
     await page.clock.runFor(10100);
     expect(await annotated(page)).toEqual([]);
@@ -190,7 +190,7 @@ for (const delay of [0, 1000]) {
 
 test("(d) a form replaced by a framework re-mount is annotated again", async ({ page }) => {
   await setup(page, SEARCH_FORM.replace("<form", `<form id="first"`));
-  await load(page, { v: 1, r: [SEARCH] });
+  await load(page, { v: 1, t: [SEARCH] });
   expect(await annotated(page)).toEqual(["first"]);
 
   await page.evaluate(form => {
@@ -206,7 +206,7 @@ test("(d) a form replaced by a framework re-mount is annotated again", async ({ 
 
 test("(e) attributes stripped 4 times are re-applied 3 times, then ToolFrameworkConflict", async ({ page }) => {
   await setup(page, SEARCH_FORM.replace("<form", `<form id="s"`));
-  await load(page, { v: 1, r: [SEARCH] });
+  await load(page, { v: 1, t: [SEARCH] });
 
   const restored: (string | null)[] = [];
   for (let i = 0; i < 4; i++) {
@@ -221,7 +221,7 @@ test("(e) attributes stripped 4 times are re-applied 3 times, then ToolFramework
 
 test("(f) a form with a native toolname is left untouched", async ({ page }) => {
   await setup(page, SEARCH_FORM.replace("<form", `<form id="s" toolname="site_search"`));
-  await load(page, { v: 1, r: [SEARCH] });
+  await load(page, { v: 1, t: [SEARCH] });
 
   expect(await page.evaluate(() => document.getElementById("s").outerHTML)).toBe(
     `<form id="s" toolname="site_search" class="search"><input name="q"><button>Go</button></form>`);
@@ -230,7 +230,7 @@ test("(f) a form with a native toolname is left untouched", async ({ page }) => 
 
 test("(g) only the first verified form in document order is annotated", async ({ page }) => {
   await setup(page, ["header", "mobile", "sidebar"].map(id => SEARCH_FORM.replace("<form", `<form id="${id}"`)).join(""));
-  await load(page, { v: 1, r: [SEARCH] });
+  await load(page, { v: 1, t: [SEARCH] });
 
   expect(await annotated(page)).toEqual(["header"]);
   expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"]]);
@@ -243,7 +243,7 @@ for (const [name, body] of [
 ]) {
   test(`(h) a drifted form (${name}) is not annotated and records ToolDrift`, async ({ page }) => {
     await setup(page, body);
-    await load(page, { v: 1, r: [SEARCH] });
+    await load(page, { v: 1, t: [SEARCH] });
 
     expect(await page.evaluate(selector => document.querySelectorAll(selector).length, ATTRIBUTES)).toBe(0);
     expect((await state(page)).records).toEqual([[250, 54, 7, "search_books"]]);
@@ -252,14 +252,14 @@ for (const [name, body] of [
 
 test("an invalid selector records ToolInvalidSelector", async ({ page }) => {
   await setup(page, SEARCH_FORM);
-  await load(page, { v: 1, r: [{ ...SEARCH, f: "form[role=search]]" }] });
+  await load(page, { v: 1, t: [{ ...SEARCH, f: "form[role=search]]" }] });
 
   expect((await state(page)).records).toEqual([[250, 54, 9, "search_books"]]);
 });
 
 test("(i) stop disconnects every observer and removes every attribute Clarity added", async ({ page }) => {
   await setup(page, SEARCH_FORM + `<form toolname="site_tool"></form>`);
-  await load(page, { v: 1, r: [SEARCH] });
+  await load(page, { v: 1, t: [SEARCH] });
   expect(await page.evaluate(selector => document.querySelectorAll(selector).length, ATTRIBUTES)).toBe(3);
   expect((await state(page)).observers).toBe(2);
 
@@ -274,7 +274,7 @@ test("(i) stop disconnects every observer and removes every attribute Clarity ad
 
 test("(j) a second execution after restart reaches the same end state", async ({ page }) => {
   await setup(page, SEARCH_FORM);
-  const rules = { v: 1, r: [SEARCH] };
+  const rules = { v: 1, t: [SEARCH] };
   await load(page, rules);
   const first = await page.evaluate(() => document.body.innerHTML);
   const firstState = await state(page);

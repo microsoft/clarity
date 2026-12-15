@@ -50,7 +50,7 @@ export type OutcomeAction =
 // Rules contract carried in the tools module URL fragment (one-letter keys keep it small).
 export interface ToolRules {
   v: number;
-  r: ToolRule[];
+  t: ToolRule[];
 }
 
 export interface ToolRule {
