@@ -1514,6 +1514,129 @@ test.describe("consentv2 - Production API", () => {
         expect(result.afterChangeContainsCookie).toBe(false);
     });
 
+    for (const scenario of [
+        {
+            name: "catches up missing Ads consent while preserving restored Analytics consent",
+            expectedReads: ["ad_storage"], expectedSource: ConsentSource.GCM, expectedAds: Constant.Granted
+        },
+        {
+            name: "waits for a GCM update before catching up consent",
+            usedUpdate: false,
+            expectedReads: [], expectedSource: ConsentSource.Cookie, expectedAds: Constant.Denied
+        },
+        {
+            name: "preserves a newer API decision during startup catch-up",
+            apiDenial: true, savedAdsGrant: true,
+            expectedReads: [], expectedSource: ConsentSource.APIv2, expectedAds: Constant.Denied
+        },
+        {
+            name: "retains cookie-restored grants without a historical GCM lookup",
+            savedAdsGrant: true, historicalDenials: true,
+            expectedReads: [], expectedSource: ConsentSource.Cookie, expectedAds: Constant.Granted
+        },
+        {
+            name: "retains project-default grants without a historical GCM lookup",
+            noCookie: true, defaultTrack: true, historicalDenials: true,
+            expectedReads: [], expectedSource: ConsentSource.Implicit, expectedAds: Constant.Granted
+        },
+        {
+            name: "preserves full startup catch-up when Analytics is not granted",
+            noCookie: true,
+            expectedReads: ["analytics_storage", "ad_storage"], expectedSource: ConsentSource.GCM, expectedAds: Constant.Granted
+        }
+    ]) {
+        test(`GCM catch-up: ${scenario.name}`, async ({ page }) => {
+            const expiry = Math.ceil((Date.now() + 31536e6) / 864e5).toString(36);
+            const cookie = scenario.noCookie ? "" : `_clck=returning-user^3^${expiry}^1^0^${scenario.savedAdsGrant ? 1 : 0}`;
+            await page.evaluate(setupCookieMock, cookie);
+            const result = await page.evaluate((options) => new Promise<{
+                consent: ConsentState; reads: string[]; cookie: string;
+            }>((resolve) => {
+                const reads: string[] = [];
+                window.google_tag_data = {
+                    ics: {
+                        usedUpdate: options.usedUpdate,
+                        addListener: (): void => undefined,
+                        getConsentState: (key: string): number => {
+                            reads.push(key);
+                            return options.historicalDenials || (key === "analytics_storage" && !options.noCookie) ? 2 : 1;
+                        }
+                    }
+                };
+                const clarity = (window as ConsentWindow).clarity;
+                clarity("start", {
+                    projectId: "test", track: options.defaultTrack, delay: 50,
+                    upload: (): void => {
+                        clarity("metadata", (_data: unknown, _upgrade: boolean, consent: ConsentState): void => {
+                            resolve({ consent: { ...consent }, reads: [...reads], cookie: document.cookie });
+                        }, false, false, true);
+                    }
+                });
+                if (options.apiDenial) {
+                    clarity("consentv2", { ad_Storage: "denied" });
+                }
+            }), {
+                usedUpdate: scenario.usedUpdate !== false,
+                defaultTrack: scenario.defaultTrack === true,
+                historicalDenials: scenario.historicalDenials === true,
+                noCookie: scenario.noCookie === true,
+                apiDenial: scenario.apiDenial === true
+            });
+            expect(result.reads).toEqual(scenario.expectedReads);
+            expect(result.consent).toEqual({
+                source: scenario.expectedSource,
+                analytics_Storage: Constant.Granted,
+                ad_Storage: scenario.expectedAds
+            });
+            const savedAds = scenario.apiDenial || scenario.usedUpdate === false || scenario.defaultTrack ? "0" : "1";
+            expect(decodeURIComponent(result.cookie).split(";")[0].split("^")[5]).toBe(savedAds);
+        });
+    }
+
+    test("GCM listener: continues applying live consent changes after startup catch-up", async ({ page }) => {
+        const expiry = Math.ceil((Date.now() + 31536e6) / 864e5).toString(36);
+        await page.evaluate(setupCookieMock, `_clck=returning-user^3^${expiry}^1^0^1`);
+        const result = await page.evaluate(() => new Promise<{
+            consent: ConsentState; readsBeforeUpdate: string[]; reads: string[]; cookie: string;
+        }>((resolve) => {
+            const reads: string[] = [];
+            let notifyGcm: () => void;
+            let notified = false;
+            window.google_tag_data = {
+                ics: {
+                    usedUpdate: true,
+                    addListener: (_keys: string[], callback: () => void): void => { notifyGcm = callback; },
+                    getConsentState: (key: string): number => {
+                        reads.push(key);
+                        return 2;
+                    }
+                }
+            };
+            const clarity = (window as ConsentWindow).clarity;
+            clarity("start", {
+                projectId: "test", track: false, delay: 50,
+                upload: (): void => {
+                    if (notified) { return; }
+                    notified = true;
+                    const readsBeforeUpdate = [...reads];
+                    notifyGcm();
+                    clarity("metadata", (_data: unknown, _upgrade: boolean, consent: ConsentState): void => {
+                        resolve({ consent: { ...consent }, readsBeforeUpdate, reads: [...reads], cookie: document.cookie });
+                    }, false, false, true);
+                }
+            });
+        }));
+        expect(result.readsBeforeUpdate).toEqual([]);
+        expect(result.reads).toEqual(["analytics_storage", "ad_storage"]);
+        expect(result.consent).toEqual({
+            source: ConsentSource.GCM,
+            analytics_Storage: Constant.Denied,
+            ad_Storage: Constant.Denied
+        });
+        expect(result.cookie).not.toContain("_clck=");
+        expect(result.cookie).not.toContain("_clsk=");
+    });
+
     test("GCM error handling: handles misconfigured GTM gracefully", async ({ page }) => {
         await page.evaluate(setupCookieMock as () => void);
 
