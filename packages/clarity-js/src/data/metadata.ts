@@ -28,6 +28,7 @@ export function start(): void {
   electron = ua.indexOf(Constant.Electron) > 0 ? BooleanFlag.True : BooleanFlag.False;
 
   // Populate ids for this page
+  const defaultTrack = config.track;
   let s = session();
   let u = user();
   let projectId = config.projectId || hash(location.host);
@@ -79,8 +80,8 @@ export function start(): void {
   // If consent status is not already set, initialize it based on project configuration. Otherwise, use the existing consent status.
   if (consentStatus === null) {
     consentStatus = {
-      source: u.consent ? ConsentSource.Cookie : ConsentSource.Implicit,
-      ad_Storage: config.track ? Constant.Granted : Constant.Denied,
+      source: u.consent || u.adsConsent === BooleanFlag.True ? ConsentSource.Cookie : ConsentSource.Implicit,
+      ad_Storage: u.adsConsent === BooleanFlag.True || defaultTrack ? Constant.Granted : Constant.Denied,
       analytics_Storage: config.track ? Constant.Granted : Constant.Denied,
     };
   }
@@ -203,7 +204,12 @@ export function consentv2(consentState: ConsentState = defaultStatus, source: nu
 
   if (core.active() && consentData.analytics_Storage) {
     config.track = true;
-    track(user(), BooleanFlag.True);
+    // Only save supplied consent signals, not tag defaults: cookie flags are unchanged if permission was not supplied to api
+    track(
+      user(),
+      typeof consentState.analytics_Storage === "string" ? consentData.analytics_Storage : null,
+      typeof consentState.ad_Storage === "string" ? consentData.ad_Storage : null
+    );
     dimension.log(Dimension.TabId, tab());
     save();
   }
@@ -280,9 +286,10 @@ function processCallback(upgrade: BooleanFlag, consentUpdate: boolean = false): 
   }
 }
 
-function track(u: User, consent: BooleanFlag = null): void {
+function track(u: User, analyticsConsent: BooleanFlag = null, adsConsent: BooleanFlag = null): void {
   // If consent is not explicitly specified, infer it from the user object
-  consent = consent === null ? u.consent : consent;
+  analyticsConsent = analyticsConsent === null ? u.consent : analyticsConsent;
+  adsConsent = adsConsent === null ? u.adsConsent : adsConsent;
   // Convert time precision into days to reduce number of bytes we have to write in a cookie
   // E.g. Math.ceil(1628735962643 / (24*60*60*1000)) => 18852 (days) => ejo in base36 (13 bytes => 3 bytes)
   let end = Math.ceil((Date.now() + (Setting.Expire * Time.Day)) / Time.Day);
@@ -290,8 +297,9 @@ function track(u: User, consent: BooleanFlag = null): void {
   let dob = u.dob === 0 ? (config.dob === null ? 0 : config.dob) : u.dob;
 
   // To avoid cookie churn, write user id cookie only once every day
-  if (u.expiry === null || Math.abs(end - u.expiry) >= Setting.CookieInterval || u.consent !== consent || u.dob !== dob) {
-    let cookieParts = [data.userId, Setting.CookieVersion, end.toString(36), consent, dob];
+  if (u.expiry === null || Math.abs(end - u.expiry) >= Setting.CookieInterval ||
+    u.consent !== analyticsConsent || u.dob !== dob || u.adsConsent !== adsConsent) {
+    let cookieParts = [data.userId, Setting.CookieVersion, end.toString(36), analyticsConsent, dob, adsConsent ?? BooleanFlag.False];
     setCookie(Constant.CookieKey, cookieParts.join(COOKIE_SEP), Setting.Expire);
   }
 }
@@ -328,7 +336,7 @@ function num(string: string, base: number = 10): number {
 }
 
 function user(): User {
-  let output: User = { id: shortid(), version: 0, expiry: null, consent: BooleanFlag.False, dob: 0 };
+  let output: User = { id: shortid(), version: 0, expiry: null, consent: BooleanFlag.False, dob: 0, adsConsent: BooleanFlag.False };
   let cookie = getCookie(Constant.CookieKey, !config.includeSubdomains);
   if (cookie && cookie.length > 0) {
     // Splitting and looking up first part for forward compatibility, in case we wish to store additional information in a cookie
@@ -340,6 +348,7 @@ function user(): User {
     // Check if we have explicit consent to track this user
     if (parts.length > 3 && num(parts[3]) === 1) { output.consent = BooleanFlag.True; }
     if (parts.length > 4 && num(parts[1]) > 1) { output.dob = num(parts[4]); }
+    if (parts.length > 5 && output.version >= 3 && parts[5] === "1") { output.adsConsent = BooleanFlag.True; }
     // Set track configuration to true for this user if we have explicit consent, regardless of project setting
     config.track = config.track || output.consent === BooleanFlag.True;
     // Get user id from cookie only if we tracking is enabled, otherwise fallback to a random id

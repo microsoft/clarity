@@ -1,4 +1,4 @@
-import { ConsentData, ConsentSource, ConsentState, ConsentType, Constant, Dimension, Event, GCMConsent, GCMConsentState } from "@clarity-types/data";
+import { ConsentData, ConsentSource, ConsentState, ConsentType, Constant, Dimension, Event, GCMConsent } from "@clarity-types/data";
 import * as dimension from "@src/data/dimension";
 import encode from "./encode";
 import { consentv2 } from "@src/data/metadata";
@@ -23,32 +23,29 @@ export function stop(): void {
 }
 
 function processConsent(): void {
+    processGcmConsent(false);
+}
+
+function processGcmConsent(adsOnly: boolean): void {
     const ics = window.google_tag_data?.ics;
     if (!ics?.getConsentState) {
         return;
     }
 
     try {
-        const analytics_storage = ics.getConsentState(Constant.AnalyticsStorage);
+        const consentState: ConsentState = { source: ConsentSource.GCM };
+        if (!adsOnly) {
+            const analytics_storage = ics.getConsentState(Constant.AnalyticsStorage);
+            consentState.analytics_Storage = analytics_storage === GCMConsent.Granted ? Constant.Granted : Constant.Denied;
+        }
         const ad_storage = ics.getConsentState(Constant.AdStorage);
-        const consentState = getGcmConsentState({ ad_Storage: ad_storage, analytics_Storage: analytics_storage });
+        consentState.ad_Storage = ad_storage === GCMConsent.Granted ? Constant.Granted : Constant.Denied;
         consentv2(consentState);
     } catch {
         // Handle GTM errors gracefully (e.g., misconfigured consent initialization)
         return;
     }
 }
-
-function getGcmConsentState(googleConsent: GCMConsentState): ConsentState {
-    const consentState: ConsentState = {
-        source: ConsentSource.GCM,
-        ad_Storage: googleConsent.ad_Storage === GCMConsent.Granted ? Constant.Granted : Constant.Denied,
-        analytics_Storage: googleConsent.analytics_Storage === GCMConsent.Granted ? Constant.Granted : Constant.Denied,
-    };
-
-    return consentState;
-}
-
 
 export function config(consent: ConsentData): void {
     trackConsent(consent.analytics_Storage ? ConsentType.Implicit : ConsentType.None);
@@ -74,10 +71,10 @@ export function compute(): void {
     if (updateConsent) {
         encode(Event.Consent);
         updateConsent = false;
-        if (!coreConfig.track) {
+        if (!coreConfig.track || (data?.source === ConsentSource.Cookie && !data.ad_Storage)) {
             const ics = window.google_tag_data?.ics;
             if (ics?.usedUpdate) {
-                processConsent();
+                processGcmConsent(coreConfig.track);
             }
         }
     }
