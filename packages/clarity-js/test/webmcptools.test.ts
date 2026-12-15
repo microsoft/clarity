@@ -26,11 +26,11 @@ function encodeRules(rules: unknown): string {
   return Buffer.from(JSON.stringify(rules)).toString("base64url");
 }
 
-async function setup(page: Page, body: string, path: string = "/contact"): Promise<void> {
+async function setup(page: Page, body: string, path: string = "/contact", head: string = ""): Promise<void> {
   await page.clock.install();
   await page.route(`${origin}/**`, route => new URL(route.request().url()).pathname === "/clarity.webmcptools.js"
     ? route.fulfill({ contentType: "text/javascript", body: source })
-    : route.fulfill({ contentType: "text/html", body: `<!doctype html><html><head></head><body>${body}</body></html>` }));
+    : route.fulfill({ contentType: "text/html", body: `<!doctype html><html><head>${head}</head><body>${body}</body></html>` }));
   await page.addInitScript(() => {
     const fixture: Fixture = window.fixture = { records: [], stops: [], queries: 0, observers: new Map() };
     for (const prototype of [Document.prototype, Element.prototype]) {
@@ -288,3 +288,50 @@ test("(j) a second execution after restart reaches the same end state", async ({
   expect(secondState.stops).toBe(1);
   expect(secondState.records).toEqual([[250, 54, 4, "search_books"], [250, 54, 4, "search_books"]]);
 });
+
+test("a module that runs before document.body exists annotates once the page loads", async ({ page }) => {
+  await setup(page, SEARCH_FORM.replace("<form", `<form id="s"`), "/contact",
+    `<script src="${origin}/clarity.webmcptools.js#${encodeRules({ v: 1, t: [SEARCH] })}"></script>`);
+
+  expect(await annotated(page)).toEqual(["s"]);
+  expect(await state(page)).toMatchObject({ records: [[250, 54, 4, "search_books"]], body: 1 });
+});
+
+test("a form revealed without node insertion before the deadline is annotated at the deadline", async ({ page }) => {
+  await setup(page, `<div id="panel" hidden>${SEARCH_FORM.replace("<form", `<form id="s"`)}</div>`);
+  await load(page, { v: 1, t: [SEARCH] });
+
+  await page.clock.runFor(5000);
+  await page.evaluate(() => document.getElementById("panel").removeAttribute("hidden"));
+  await page.clock.runFor(5100);
+
+  expect(await annotated(page)).toEqual(["s"]);
+  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"]]);
+});
+
+test("stop restores site-owned attribute values and leaves untouched attributes in place", async ({ page }) => {
+  const form = `<form id="s" class="search" tooldescription="Site description" toolautosubmit="">`
+    + `<input name="q" toolparamdescription="Site keywords"><button>Go</button></form>`;
+  await setup(page, form);
+  await load(page, { v: 1, t: [SEARCH] });
+  expect(await page.evaluate(() => document.getElementById("s").getAttribute("tooldescription"))).toBe("Search the book catalog.");
+
+  await page.evaluate(() => window.fixture.stops.splice(0).forEach(stop => stop()));
+
+  expect(await page.evaluate(() => document.getElementById("s").outerHTML)).toBe(form);
+});
+
+for (const [name, outside, expected] of [
+  ["annotates a form whose input is associated through the form attribute", `<input name="q" form="s">`, 4],
+  ["records ToolDrift for an unlisted required control associated through the form attribute",
+    `<input name="q" form="s"><input name="company" form="s" required>`, 7],
+]) {
+  test(`${name}`, async ({ page }) => {
+    await setup(page, `<form id="s" class="search"><button>Go</button></form>${outside}`);
+    await load(page, { v: 1, t: [SEARCH] });
+
+    expect((await state(page)).records).toEqual([[250, 54, expected, "search_books"]]);
+    expect(await page.evaluate(() => document.querySelector("input[name=q]").getAttribute("toolparamdescription")))
+      .toBe(expected === 4 ? "Search keywords" : null);
+  });
+}

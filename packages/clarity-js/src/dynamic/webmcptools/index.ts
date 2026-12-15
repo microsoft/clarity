@@ -46,7 +46,9 @@ function start(): void {
     return;
   }
 
+  // Elements Clarity changed, each with the original value (null if absent) of every attribute it changed.
   const marked: Element[] = [];
+  const originals: { [name: string]: string }[] = [];
   const onMutation = wrap(mutated);
   const onCheck = wrap(check);
   const onLoad = wrap(loaded);
@@ -193,8 +195,10 @@ function start(): void {
 
   function set(element: Element, name: string, value: string): void {
     if (element.getAttribute(name) !== value) {
+      let index = marked.indexOf(element);
+      if (index < 0) { index = marked.push(element) - 1; originals.push({}); }
+      if (!originals[index].hasOwnProperty(name)) { originals[index][name] = element.getAttribute(name); }
       element.setAttribute(name, value);
-      if (marked.indexOf(element) < 0) { marked.push(element); }
     }
   }
 
@@ -215,6 +219,11 @@ function start(): void {
 
   function loaded(): void {
     window.removeEventListener("load", onLoad);
+    // The module can run before document.body exists; start observing and scan once the page has loaded.
+    if (!observer && checks < Setting.MaxChecks) {
+      observe();
+      check();
+    }
     deadline = window.setTimeout(onExpire, Setting.Deadline);
   }
 
@@ -222,13 +231,15 @@ function start(): void {
     deadline = null;
     if (rearmed) {
       // The re-arm window ends with one final check, for forms revealed without adding nodes.
+      window.clearTimeout(debounce);
       check();
       disconnect();
       return;
     }
 
-    // Run any pending debounced check so a form added just before the deadline isn't reported missing.
-    if (debounce !== null) { check(); }
+    // A final check catches forms added just before the deadline or revealed without adding nodes.
+    window.clearTimeout(debounce);
+    check();
     disconnect();
     rearmed = true;
     let pending = false;
@@ -263,9 +274,17 @@ function start(): void {
     for (let i = 0; i < elements.length; i++) {
       const index = marked.indexOf(elements[i]);
       if (index >= 0) {
+        const saved = originals[index];
         marked.splice(index, 1);
-        for (let j = 0; j < FORM_ATTRIBUTES.length; j++) { elements[i].removeAttribute(FORM_ATTRIBUTES[j]); }
-        elements[i].removeAttribute(PARAM);
+        originals.splice(index, 1);
+        const names = Object.keys(saved);
+        for (let j = 0; j < names.length; j++) {
+          if (saved[names[j]] === null) {
+            elements[i].removeAttribute(names[j]);
+          } else {
+            elements[i].setAttribute(names[j], saved[names[j]]);
+          }
+        }
       }
     }
   }
@@ -340,11 +359,12 @@ function matches(pattern: string, path: string): boolean {
 // Returns, per input, the control to describe (or null), when the form still matches its discovered structure.
 function verify(form: HTMLFormElement, rule: ToolRule): Element[] {
   const fields: Element[] = [];
+  // form.elements also includes controls associated through their form attribute.
+  const elements = form.elements;
   for (let i = 0; i < rule.i.length; i++) {
-    const found = form.querySelectorAll(`[name="${CSS.escape(rule.i[i][0])}"]`);
     const controls: Element[] = [];
-    for (let j = 0; j < found.length; j++) {
-      if (visible(found[j], false)) { controls.push(found[j]); }
+    for (let j = 0; j < elements.length; j++) {
+      if ((elements[j] as HTMLInputElement).name === rule.i[i][0] && visible(elements[j], false)) { controls.push(elements[j]); }
     }
     if (controls.length === 0) { return null; }
     if (controls.length > 1) {
@@ -356,10 +376,10 @@ function verify(form: HTMLFormElement, rule: ToolRule): Element[] {
     fields.push(rule.i[i][1] ? controls[0] : null);
   }
 
-  const required = form.querySelectorAll("[required]");
-  for (let i = 0; i < required.length; i++) {
-    const name = (required[i] as HTMLInputElement).name;
-    if (visible(required[i], false) && !rule.i.some((input: [string, string?]): boolean => input[0] === name)) { return null; }
+  for (let i = 0; i < elements.length; i++) {
+    const name = (elements[i] as HTMLInputElement).name;
+    if (elements[i].hasAttribute("required") && visible(elements[i], false)
+      && !rule.i.some((input: [string, string?]): boolean => input[0] === name)) { return null; }
   }
   return fields;
 }
