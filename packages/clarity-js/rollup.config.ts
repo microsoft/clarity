@@ -123,6 +123,15 @@ export default [
     ]
   },
   {
+    input: "src/dynamic/webmcptools/index.ts",
+    output: [ { file: pkg.webmcptools, format: "iife", exports: "named", freeze: false } ],
+    plugins: [
+      resolve(),
+      typescript(),
+      terser(terserOpts)
+    ]
+  },
+  {
     input: "src/dynamic/agent/index.ts",
     output: [ { file: pkg.livechat, format: "iife", exports: "named", freeze: false } ],
     onwarn(message, warn) {

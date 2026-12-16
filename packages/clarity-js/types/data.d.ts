@@ -1,6 +1,6 @@
 import { Time } from "@clarity-types/core";
 import { Action } from "./agent";
-import { Action as WebMcpAction } from "./webmcp";
+import { Action as WebMcpAction, ToolRecord } from "./webmcp";
 export type Target = (number | Node);
 export type Token = (string | number | number[] | string[] | (string | number)[]);
 export type DecodedToken = (any | any[]);
@@ -82,6 +82,7 @@ export const enum Event {
     Chat = 52,
     PointerDown = 53,
     WebMcp = 54,
+    WebMcpTools = 55,
 
     // Apps specific events
     WebViewDiscover = 100,
@@ -539,6 +540,12 @@ export interface ChatData {
 export interface WebMcpData {
     action: WebMcpAction;
     name: string | number | null;
+}
+
+// A tools module outcome carries [name]; a summary carries [duration, checks, observers, annotated].
+export interface WebMcpToolsData {
+    record: ToolRecord;
+    values: (string | number)[];
 }
 
 // Eventually custom event can be expanded to contain more properties

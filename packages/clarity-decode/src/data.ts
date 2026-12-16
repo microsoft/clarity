@@ -1,6 +1,6 @@
 import { Data } from "clarity-js";
 import { Action } from "clarity-js/types/agent";
-import { Action as WebMcpAction } from "clarity-js/types/webmcp";
+import { Action as WebMcpAction, ToolRecord } from "clarity-js/types/webmcp";
 import { Constant, DataEvent } from "../types/data";
 
 export function decode(tokens: Data.Token[]): DataEvent {
@@ -25,6 +25,9 @@ export function decode(tokens: Data.Token[]): DataEvent {
                 name: tokens.length > 3 ? tokens[3] as string | number : null,
             };
             return { time, event, data: webMcp };
+        case Data.Event.WebMcpTools:
+            let webMcpTools: Data.WebMcpToolsData = { record: tokens[2] as ToolRecord, values: tokens.slice(3) as (string | number)[] };
+            return { time, event, data: webMcpTools };
         case Data.Event.Upgrade:
             let upgrade: Data.UpgradeData = { key: tokens[2] as string };
             return { time, event, data: upgrade };
