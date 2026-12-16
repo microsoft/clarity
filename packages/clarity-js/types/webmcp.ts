@@ -61,11 +61,13 @@ export interface ToolRule {
   n: string;
   d: string;
   f: string;
+  a?: string;
+  m?: string;
   i: ToolInput[];
 }
 
-// [name, required (0 or 1), description?]
-export type ToolInput = [string, number, string?];
+// [name, required (0 or 1), description?, htmlType?, multiple (0 or 1)?]
+export type ToolInput = [string, number, string?, string?, number?];
 
 export type ToolEvent = Event & {
   toolName?: unknown;

@@ -23,9 +23,9 @@ interface Tool {
 const MARKER = "data-clarity-webmcp";
 const PARAM = "toolparamdescription";
 // Changes to these attributes, or to the form's children, re-verify an annotated form.
-const GUARDED = ["name", "type", "required", "form", "method", "action", "toolname", "tooldescription", "toolautosubmit", MARKER, PARAM];
+const GUARDED = ["name", "type", "required", "multiple", "form", "method", "action", "toolname", "tooldescription", "toolautosubmit", MARKER, PARAM];
 // Attributes that change a form's structure; Clarity's own attributes only signal a conflict.
-const STRUCTURAL = ["name", "type", "required", "form"];
+const STRUCTURAL = ["name", "type", "required", "multiple", "form", "method", "action"];
 const UNLISTED = ["hidden", "button", "submit", "reset", "image"];
 
 // Rules travel in this script's URL fragment, which is only readable while the script first executes.
@@ -399,11 +399,15 @@ function valid(rule: ToolRule): boolean {
     && typeof rule.n === "string" && rule.n.length > 0 && rule.n.length <= Setting.MaxNameLength
     && typeof rule.d === "string"
     && typeof rule.f === "string" && rule.f.length > 0
+    && (rule.a === undefined || typeof rule.a === "string")
+    && (rule.m === undefined || typeof rule.m === "string")
     && Array.isArray(rule.i) && rule.i.length > 0
     && rule.i.every((input: ToolInput): boolean => Array.isArray(input)
       && typeof input[0] === "string" && input[0].length > 0
       && (input[1] === 0 || input[1] === 1)
-      && (input[2] === undefined || typeof input[2] === "string"))
+      && (input[2] === undefined || typeof input[2] === "string")
+      && (input[3] === undefined || typeof input[3] === "string")
+      && (input[4] === undefined || input[4] === 0 || input[4] === 1))
     && (rule.u === undefined || (Array.isArray(rule.u) && rule.u.every((u: string): boolean => typeof u === "string")));
 }
 
@@ -433,24 +437,31 @@ function matches(pattern: string, path: string): boolean {
 
 // Returns, per input, the control to describe (or null), when the form still matches its discovered structure.
 function verify(form: HTMLFormElement, rule: ToolRule): Element[] {
+  // The crawl's observed method and action path; attributes are read because a control named "method" or "action" shadows form.method/form.action.
+  if (rule.m && method(form) !== rule.m) { return null; }
+  const path = rule.a ? action(form) : null;
+  if (path !== null && path !== rule.a) { return null; }
+
   const fields: Element[] = [];
   // form.elements also includes controls associated through their form attribute.
   const elements = form.elements;
   for (let i = 0; i < rule.i.length; i++) {
+    const input = rule.i[i];
     const controls: HTMLInputElement[] = [];
     for (let j = 0; j < elements.length; j++) {
       const control = elements[j] as HTMLInputElement;
-      if (control.name === rule.i[i][0] && visible(control, false)) { controls.push(control); }
+      if (control.name === input[0] && visible(control, false)) { controls.push(control); }
     }
     if (controls.length === 0
-      || controls.some((control: HTMLInputElement): boolean => control.required) !== (rule.i[i][1] === 1)) { return null; }
+      || controls.some((control: HTMLInputElement): boolean => control.required) !== (input[1] === 1)) { return null; }
     if (controls.length > 1) {
       const type = controls[0].type;
       const group = (type === "radio" || type === "checkbox")
         && controls.every((control: HTMLInputElement): boolean => control.type === type);
       if (!group) { return null; }
     }
-    fields.push(rule.i[i][2] ? controls[0] : null);
+    if (input[3] && (kind(controls[0]) !== input[3] || !!controls[0].multiple !== (input[4] === 1))) { return null; }
+    fields.push(input[2] ? controls[0] : null);
   }
 
   // Every other visible named input, select, or textarea must be listed; hidden inputs and buttons are not tool parameters.
@@ -460,6 +471,27 @@ function verify(form: HTMLFormElement, rule: ToolRule): Element[] {
       && !rule.i.some((input: ToolInput): boolean => input[0] === control.name)) { return null; }
   }
   return fields;
+}
+
+function method(form: HTMLFormElement): string {
+  const value = (form.getAttribute("method") || "").toLowerCase();
+  return value === "post" || value === "dialog" ? value : "get";
+}
+
+// The action's pathname, or null when it depends on the page: a missing, empty or relative action resolves against the current URL.
+function action(form: HTMLFormElement): string {
+  const value = form.getAttribute("action");
+  if (!value || !/^(\/|[a-z][a-z\d+.-]*:)/i.test(value)) { return null; }
+  try {
+    return new URL(value, document.URL).pathname;
+  } catch {
+    return null;
+  }
+}
+
+// The HTML type of an input, or the tag of a select or textarea.
+function kind(control: Element): string {
+  return control.tagName === "INPUT" ? (control as HTMLInputElement).type : control.tagName.toLowerCase();
 }
 
 // Forms must have a box; controls only need to render, since custom radios and checkboxes are often zero-sized.

@@ -365,6 +365,49 @@ for (const [name, outside, expected] of [
   });
 }
 
+const CONTRACT = { ...SEARCH, a: "/find", m: "post", i: [["q", 0, "Search keywords", "search", 0]] };
+const CONTRACT_FORM = `<form id="s" class="search" method="post" action="/find?x=1"><input name="q" type="search"><button>Go</button></form>`;
+
+for (const [name, form, rule, expected] of [
+  ["annotates a form matching the observed method, action, type and multiple", CONTRACT_FORM, CONTRACT, 1],
+  ["ignores controls named method or action when reading the form's own attributes",
+    CONTRACT_FORM.replace("<button>", `<input type="hidden" name="method"><input type="hidden" name="action"><button>`), CONTRACT, 1],
+  ["records ToolDrift for a different method", CONTRACT_FORM.replace(`method="post"`, ""), CONTRACT, 4],
+  ["records ToolDrift for a different action path", CONTRACT_FORM.replace("/find", "/other"), CONTRACT, 4],
+  ["skips the action check for a form without an action, which posts to the current page",
+    CONTRACT_FORM.replace(` action="/find?x=1"`, ""), CONTRACT, 1],
+  ["skips the action check for a relative action, which resolves against the current page",
+    CONTRACT_FORM.replace("/find?x=1", "other"), CONTRACT, 1],
+  ["records ToolDrift for a different input type", CONTRACT_FORM.replace(`type="search"`, `type="email"`), CONTRACT, 4],
+  ["records ToolDrift for a different multiple state", CONTRACT_FORM.replace("<input name=\"q\" type=\"search\">", `<select name="q"></select>`),
+    { ...CONTRACT, i: [["q", 0, "", "select", 1]] }, 4],
+  ["annotates a select whose multiple state matches", CONTRACT_FORM.replace("<input name=\"q\" type=\"search\">", `<select name="q" multiple></select>`),
+    { ...CONTRACT, i: [["q", 0, "", "select", 1]] }, 1],
+] as [string, string, unknown, number][]) {
+  test(`${name}`, async ({ page }) => {
+    await setup(page, form);
+    await load(page, { v: 1, h: HOST, t: [rule] });
+
+    expect((await state(page)).records).toEqual([[250, 55, expected, "search_books"]]);
+  });
+}
+
+for (const [name, change] of [
+  ["changed method", `form.setAttribute("method", "get")`],
+  ["changed action", `form.setAttribute("action", "/other")`],
+  ["changed multiple state", `form.querySelector("[name=q]").multiple = true`],
+]) {
+  test(`an annotated form's ${name} withdraws the tool with ToolDrift`, async ({ page }) => {
+    await setup(page, CONTRACT_FORM);
+    await load(page, { v: 1, h: HOST, t: [CONTRACT] });
+
+    await page.evaluate(script => new Function("form", script)(document.getElementById("s")), change);
+
+    expect(await annotated(page)).toEqual([]);
+    expect((await state(page)).records).toEqual([[250, 55, 1, "search_books"], [250, 55, 4, "search_books"]]);
+  });
+}
+
 test("a structural change while the annotated form is hidden withdraws the tool with ToolDrift", async ({ page }) => {
   await setup(page, `<div id="modal">${SEARCH_FORM.replace("<form", `<form id="s"`)}</div>`);
   await load(page, { v: 1, h: HOST, t: [SEARCH] });
