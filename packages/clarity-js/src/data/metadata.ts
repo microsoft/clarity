@@ -1,4 +1,4 @@
-import { Constant as CoreConstant, Time } from "@clarity-types/core";
+import { Time } from "@clarity-types/core";
 import { BooleanFlag, ConsentData, ConsentSource, ConsentState, Constant, Dimension, Metadata, MetadataCallback, MetadataCallbackOptions, Metric, Session, Setting, User } from "@clarity-types/data";
 import * as clarity from "@src/clarity";
 import * as core from "@src/core";
@@ -57,17 +57,12 @@ export function start(): void {
   metric.max(Metric.ClientTimestamp, s.ts);
   metric.max(Metric.Playback, BooleanFlag.False);
   metric.max(Metric.Electron, electron);
-
-  const zone = (window as any)?.[CoreConstant.Zone];
-  const isZone = zone && CoreConstant.Symbol in zone;
-
-  if (isZone) {
-    metric.max(Metric.AngularZone, BooleanFlag.True);
-  }
+  metric.max(Metric.WebMcpDetected, webMcp() ? BooleanFlag.True : null);
 
   // Capture navigator specific dimensions
   if (navigator) {
     dimension.log(Dimension.Language, navigator.language);
+    navigator.languages?.slice(0, Setting.LanguageLimit).forEach(language => dimension.log(Dimension.Languages, language));
     metric.max(Metric.HardwareConcurrency, navigator.hardwareConcurrency);
     metric.max(Metric.MaxTouchPoints, navigator.maxTouchPoints);
     metric.max(Metric.DeviceMemory, Math.round((<any>navigator).deviceMemory));
@@ -98,17 +93,29 @@ export function start(): void {
   track(u);
 }
 
+function webMcp(): boolean {
+  try {
+    const context: unknown = document["modelContext"];
+    return !!context && typeof context === "object";
+  } catch {
+    return false;
+  }
+}
+
 function userAgentData(): void {
   let uaData = navigator["userAgentData"];
   if (uaData && uaData.getHighEntropyValues) {
     // brands, mobile, and platform are low-entropy and always included in the response per
     // UA-CH spec §3.1 (https://wicg.github.io/ua-client-hints/#getHighEntropyValues); only high-entropy hints need to be listed.
-    uaData.getHighEntropyValues(["model", "platformVersion"]).then(ua => {
+    uaData.getHighEntropyValues(["model", "platformVersion", "architecture"]).then(ua => {
       dimension.log(Dimension.Platform, ua.platform);
       dimension.log(Dimension.PlatformVersion, ua.platformVersion);
       ua.brands?.forEach(brand => { dimension.log(Dimension.Brand, brand.brand + Constant.Tilde + brand.version); });
       dimension.log(Dimension.Model, ua.model);
       metric.max(Metric.Mobile, ua.mobile ? BooleanFlag.True : BooleanFlag.False);
+      if (["arm", "arm64"].includes(ua.architecture?.toLowerCase())) {
+        metric.max(Metric.ArmArchitecture, BooleanFlag.True);
+      }
     });
   } else { dimension.log(Dimension.Platform, navigator.platform); }
 }
@@ -340,4 +347,3 @@ function user(): User {
   }
   return output;
 }
-
