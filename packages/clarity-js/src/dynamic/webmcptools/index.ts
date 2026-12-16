@@ -1,5 +1,5 @@
-import { Action, OutcomeAction, ToolInput, ToolRule, ToolRules } from "@clarity-types/webmcp";
-import { encode } from "../webmcp/encode";
+import { ToolInput, ToolOutcome, ToolRecord, ToolRule, ToolRules } from "@clarity-types/webmcp";
+import { encode } from "./encode";
 
 const enum Setting {
   Version = 1,
@@ -62,7 +62,12 @@ function start(): void {
   let deadline: number = null;
   let checks = 0;
   let rearmed = false;
+  // Per-page cost summary: milliseconds of module work and observers created.
+  let duration = 0;
+  let observers = 0;
+  let summarized = false;
 
+  const started = performance.now();
   try {
     measured = clarity("measure", (fn: (value: unknown) => void, value: unknown): void => fn(value));
     if (typeof measured !== "function") { return; }
@@ -78,19 +83,23 @@ function start(): void {
   } catch {
     stop();
   }
+  duration += performance.now() - started;
 
   function wrap<T>(fn: (value: T) => void): (value: T) => void {
     return (value: T): void => {
+      const begin = performance.now();
       try {
         measured(fn, value);
       } catch {
         stop();
       }
+      duration += performance.now() - begin;
     };
   }
 
   function observe(): void {
     if (document.body && (rearmed || checks < Setting.MaxChecks)) {
+      observers++;
       observer = new MutationObserver(onMutation);
       observer.observe(document.body, { childList: true, subtree: true });
     }
@@ -134,7 +143,7 @@ function start(): void {
     try {
       forms = document.querySelectorAll(tool.rule.f);
     } catch {
-      return close(tool, Action.ToolInvalidSelector);
+      return close(tool, ToolRecord.InvalidSelector);
     }
 
     const candidates: HTMLFormElement[] = [];
@@ -142,7 +151,7 @@ function start(): void {
       const form = forms[i];
       if (!(form instanceof HTMLFormElement) || claimed(tool, form)) { continue; }
       if (form.hasAttribute("toolname") && !form.hasAttribute(MARKER)) {
-        return close(tool, Action.ToolNativePresent);
+        return close(tool, ToolRecord.NativePresent);
       }
       candidates.push(form);
     }
@@ -163,7 +172,7 @@ function start(): void {
     if (passed === 1) { return annotate(tool, match, matchFields); }
 
     // A tool that was annotated earlier waits for its re-mounted form instead of recording a second outcome.
-    if (seen && !tool.decided) { close(tool, passed > 1 ? Action.ToolAmbiguous : Action.ToolDrift); }
+    if (seen && !tool.decided) { close(tool, passed > 1 ? ToolRecord.Ambiguous : ToolRecord.Drift); }
   }
 
   function claimed(tool: Tool, form: HTMLFormElement): boolean {
@@ -178,6 +187,7 @@ function start(): void {
     tool.form = form;
     tool.fields = fields;
     apply(tool);
+    observers++;
     tool.guard = new MutationObserver(wrap((records: MutationRecord[]): void => guarded(tool, records)));
     tool.guard.observe(form, { childList: true, subtree: true, attributes: true, attributeFilter: GUARDED });
     for (let i = 0; i < fields.length; i++) {
@@ -186,7 +196,7 @@ function start(): void {
     }
     if (!tool.decided || tool.missing) {
       tool.missing = false;
-      record(tool, Action.ToolAnnotated);
+      record(tool, ToolRecord.Annotated);
     }
   }
 
@@ -221,20 +231,20 @@ function start(): void {
 
     // A hidden or detached form cannot be verified, and nothing re-verifies it later, so a structural change withdraws it.
     if (!tool.form.isConnected || !visible(tool.form, true)) {
-      if (!intact(tool)) { return withdraw(tool, Action.ToolFrameworkConflict); }
+      if (!intact(tool)) { return withdraw(tool, ToolRecord.FrameworkConflict); }
       if (changes.some((change: MutationRecord): boolean => change.type === "childList" || STRUCTURAL.indexOf(change.attributeName) >= 0)) {
-        withdraw(tool, Action.ToolDrift);
+        withdraw(tool, ToolRecord.Drift);
       }
       return;
     }
 
-    if (!intact(tool)) { return withdraw(tool, Action.ToolFrameworkConflict); }
+    if (!intact(tool)) { return withdraw(tool, ToolRecord.FrameworkConflict); }
     // A described control replaced by a new node of the same name would lose its description.
     const fields = verify(tool.form, tool.rule);
-    if (!fields || fields.some((field: Element, i: number): boolean => field !== tool.fields[i])) { withdraw(tool, Action.ToolDrift); }
+    if (!fields || fields.some((field: Element, i: number): boolean => field !== tool.fields[i])) { withdraw(tool, ToolRecord.Drift); }
   }
 
-  function withdraw(tool: Tool, action: OutcomeAction): void {
+  function withdraw(tool: Tool, action: ToolOutcome): void {
     tool.guard.disconnect();
     clean([tool.form].concat(tool.fields));
     close(tool, action);
@@ -268,6 +278,7 @@ function start(): void {
       window.clearTimeout(debounce);
       check();
       disconnect();
+      summarize();
       return;
     }
 
@@ -280,10 +291,25 @@ function start(): void {
     for (let i = 0; i < tools.length; i++) {
       if (!tools[i].decided) {
         tools[i].missing = pending = true;
-        record(tools[i], Action.ToolNotFound);
+        record(tools[i], ToolRecord.NotFound);
       }
     }
-    if (pending) { window.addEventListener("click", onClick, { capture: true, passive: true, once: true }); }
+    if (pending) {
+      window.addEventListener("click", onClick, { capture: true, passive: true, once: true });
+    } else {
+      summarize();
+    }
+  }
+
+  // Sent once, when the module settles or stops, so its cost can be measured per page.
+  function summarize(): void {
+    if (summarized) { return; }
+    summarized = true;
+    let annotated = 0;
+    for (let i = 0; i < tools.length; i++) {
+      if (tools[i].form && !tools[i].closed) { annotated++; }
+    }
+    encode(ToolRecord.Summary, Math.round(duration), checks, observers, annotated);
   }
 
   function clicked(): void {
@@ -294,12 +320,12 @@ function start(): void {
     deadline = window.setTimeout(onExpire, Setting.Rearm);
   }
 
-  function close(tool: Tool, action: OutcomeAction): void {
+  function close(tool: Tool, action: ToolOutcome): void {
     tool.closed = true;
     record(tool, action);
   }
 
-  function record(tool: Tool, action: OutcomeAction): void {
+  function record(tool: Tool, action: ToolOutcome): void {
     tool.decided = true;
     encode(action, tool.rule.n);
   }
@@ -324,6 +350,7 @@ function start(): void {
   }
 
   function stop(): void {
+    summarize();
     disconnect();
     window.clearTimeout(deadline);
     deadline = null;

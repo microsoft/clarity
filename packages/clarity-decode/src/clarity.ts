@@ -1,5 +1,5 @@
 import { Data, version } from "clarity-js";
-import { BaselineEvent, ChatEvent, CustomEvent, DecodedPayload, DecodedVersion, DimensionEvent, WebMcpEvent } from "../types/data";
+import { BaselineEvent, ChatEvent, CustomEvent, DecodedPayload, DecodedVersion, DimensionEvent, WebMcpEvent, WebMcpToolsEvent } from "../types/data";
 import { LimitEvent, MetricEvent, PingEvent, SummaryEvent, UpgradeEvent, UploadEvent, VariableEvent, ExtractEvent, ConsentEvent } from "../types/data";
 import { FraudEvent, LogEvent, ScriptErrorEvent } from "../types/diagnostic";
 import { ChangeEvent, ClickEvent, ContextMenuEvent, ClipboardEvent, InputEvent } from "../types/interaction";
@@ -84,6 +84,10 @@ export function decode(input: string): DecodedPayload {
             case Data.Event.WebMcp:
                 if (payload.webMcp === undefined) { payload.webMcp = []; }
                 payload.webMcp.push(data.decode(entry) as WebMcpEvent);
+                break;
+            case Data.Event.WebMcpTools:
+                if (payload.webMcpTools === undefined) { payload.webMcpTools = []; }
+                payload.webMcpTools.push(data.decode(entry) as WebMcpToolsEvent);
                 break;
             case Data.Event.Variable:
                 if (payload.variable === undefined) { payload.variable = []; }

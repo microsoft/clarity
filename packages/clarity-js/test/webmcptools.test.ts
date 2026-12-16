@@ -73,12 +73,16 @@ async function load(page: Page, rules?: unknown, fragment?: string): Promise<voi
   await page.addScriptTag({ url: `${origin}/clarity.webmcptools.js${hash}` });
 }
 
-function state(page: Page): Promise<{ records: Token[][]; queries: number; observers: number; body: number; stops: number }> {
+// Outcome records and per-page summary records (record kind 8) are returned separately.
+interface State { records: Token[][]; summaries: Token[][]; queries: number; observers: number; body: number; stops: number }
+
+function state(page: Page): Promise<State> {
   return page.evaluate(() => {
     const f = window.fixture;
     const targets = Array.from(f.observers.values());
     return {
-      records: f.records,
+      records: f.records.filter(r => r[2] !== 8),
+      summaries: f.records.filter(r => r[2] === 8),
       queries: f.queries,
       observers: f.observers.size,
       body: targets.filter(list => list.indexOf(document.body) >= 0).length,
@@ -105,7 +109,7 @@ test("(a) a non-matching URL does no DOM work", async ({ page }) => {
   await setup(page, SEARCH_FORM, "/about/");
   await load(page, { v: 1, h: HOST, t: [{ ...SEARCH, u: ["/contact", "/support/*"] }] });
 
-  expect(await state(page)).toEqual({ records: [], queries: 0, observers: 0, body: 0, stops: 0 });
+  expect(await state(page)).toEqual({ records: [], summaries: [], queries: 0, observers: 0, body: 0, stops: 0 });
 });
 
 for (const [name, fragment] of [["missing", undefined], ["empty", ""], ["invalid base64", "%%%"], ["non-JSON", "bm90IGpzb24"],
@@ -117,7 +121,7 @@ for (const [name, fragment] of [["missing", undefined], ["empty", ""], ["invalid
     await setup(page, SEARCH_FORM);
     await load(page, undefined, fragment);
 
-    expect(await state(page)).toEqual({ records: [], queries: 0, observers: 0, body: 0, stops: 0 });
+    expect(await state(page)).toEqual({ records: [], summaries: [], queries: 0, observers: 0, body: 0, stops: 0 });
     expect(await page.evaluate(selector => document.querySelectorAll(selector).length, ATTRIBUTES)).toBe(0);
   });
 }
@@ -141,7 +145,7 @@ test("annotates a matching form with every WebMCP attribute", async ({ page }) =
     query: "Search keywords",
     radios: ["Type", null],
   });
-  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"]]);
+  expect((await state(page)).records).toEqual([[250, 55, 1, "search_books"]]);
 });
 
 test("(c) a form inserted at +2s is annotated and the observer disconnects at the deadline", async ({ page }) => {
@@ -153,12 +157,12 @@ test("(c) a form inserted at +2s is annotated and the observer disconnects at th
   await page.evaluate(form => document.querySelector("main").insertAdjacentHTML("beforeend", form), SEARCH_FORM.replace("<form", `<form id="late"`));
   await page.clock.runFor(200);
   expect(await annotated(page)).toEqual(["late"]);
-  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"]]);
+  expect((await state(page)).records).toEqual([[250, 55, 1, "search_books"]]);
 
   await page.clock.runFor(10000);
   const after = await state(page);
   expect(after.body).toBe(0);
-  expect(after.records).toEqual([[250, 54, 4, "search_books"]]);
+  expect(after.records).toEqual([[250, 55, 1, "search_books"]]);
 });
 
 test("a missing form records ToolNotFound at the deadline, without waiting for a click", async ({ page }) => {
@@ -166,11 +170,11 @@ test("a missing form records ToolNotFound at the deadline, without waiting for a
   await load(page, { v: 1, h: HOST, t: [SEARCH] });
 
   await page.clock.runFor(10100);
-  expect(await state(page)).toMatchObject({ records: [[250, 54, 6, "search_books"]], body: 0 });
+  expect(await state(page)).toMatchObject({ records: [[250, 55, 3, "search_books"]], body: 0 });
   await page.mouse.click(1, 1);
   expect((await state(page)).body).toBe(1);
   await page.clock.runFor(5100);
-  expect(await state(page)).toMatchObject({ records: [[250, 54, 6, "search_books"]], body: 0 });
+  expect(await state(page)).toMatchObject({ records: [[250, 55, 3, "search_books"]], body: 0 });
 });
 
 for (const delay of [0, 1000]) {
@@ -188,7 +192,7 @@ for (const delay of [0, 1000]) {
     await page.clock.runFor(5100);
 
     expect(await annotated(page)).toEqual(["modal-form"]);
-    expect(await state(page)).toMatchObject({ records: [[250, 54, 6, "search_books"], [250, 54, 4, "search_books"]], body: 0 });
+    expect(await state(page)).toMatchObject({ records: [[250, 55, 3, "search_books"], [250, 55, 1, "search_books"]], body: 0 });
   });
 }
 
@@ -205,13 +209,13 @@ test("(d) a form replaced by a framework re-mount is annotated again", async ({ 
   await page.clock.runFor(200);
 
   expect(await annotated(page)).toEqual(["second"]);
-  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"]]);
+  expect((await state(page)).records).toEqual([[250, 55, 1, "search_books"]]);
 });
 
 for (const [name, change, expected] of [
-  ["stripped attribute withdraws the tool with ToolFrameworkConflict", `form.removeAttribute("toolname")`, 8],
-  ["added unlisted control withdraws the tool with ToolDrift", `form.insertAdjacentHTML("afterbegin", "<input name=extra>")`, 7],
-  ["changed required flag withdraws the tool with ToolDrift", `form.querySelector("[name=q]").required = true`, 7],
+  ["stripped attribute withdraws the tool with ToolFrameworkConflict", `form.removeAttribute("toolname")`, 5],
+  ["added unlisted control withdraws the tool with ToolDrift", `form.insertAdjacentHTML("afterbegin", "<input name=extra>")`, 4],
+  ["changed required flag withdraws the tool with ToolDrift", `form.querySelector("[name=q]").required = true`, 4],
 ]) {
   test(`(e) an annotated form's ${name}, without repair`, async ({ page }) => {
     await setup(page, SEARCH_FORM.replace("<form", `<form id="s"`));
@@ -220,7 +224,7 @@ for (const [name, change, expected] of [
     await page.evaluate(script => new Function("form", script)(document.getElementById("s")), change);
 
     expect(await page.evaluate(selector => document.querySelectorAll(selector).length, ATTRIBUTES)).toBe(0);
-    expect(await state(page)).toMatchObject({ records: [[250, 54, 4, "search_books"], [250, 54, expected, "search_books"]], observers: 1 });
+    expect(await state(page)).toMatchObject({ records: [[250, 55, 1, "search_books"], [250, 55, expected, "search_books"]], observers: 1 });
   });
 }
 
@@ -231,7 +235,7 @@ test("(e) an unrelated change inside an annotated form keeps the tool", async ({
   await page.evaluate(() => document.getElementById("s").insertAdjacentHTML("beforeend", "<span>No results</span>"));
 
   expect(await annotated(page)).toEqual(["s"]);
-  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"]]);
+  expect((await state(page)).records).toEqual([[250, 55, 1, "search_books"]]);
 });
 
 test("(f) a form with a native toolname is left untouched", async ({ page }) => {
@@ -240,7 +244,7 @@ test("(f) a form with a native toolname is left untouched", async ({ page }) => 
 
   expect(await page.evaluate(() => document.getElementById("s").outerHTML)).toBe(
     `<form id="s" toolname="site_search" class="search"><input name="q"><button>Go</button></form>`);
-  expect((await state(page)).records).toEqual([[250, 54, 5, "search_books"]]);
+  expect((await state(page)).records).toEqual([[250, 55, 2, "search_books"]]);
 });
 
 test("(g) several verified forms annotate none and record ToolAmbiguous", async ({ page }) => {
@@ -248,7 +252,7 @@ test("(g) several verified forms annotate none and record ToolAmbiguous", async 
   await load(page, { v: 1, h: HOST, t: [SEARCH] });
 
   expect(await annotated(page)).toEqual([]);
-  expect((await state(page)).records).toEqual([[250, 54, 10, "search_books"]]);
+  expect((await state(page)).records).toEqual([[250, 55, 7, "search_books"]]);
 });
 
 test("(g) hidden inputs and buttons need not be listed", async ({ page }) => {
@@ -271,7 +275,7 @@ for (const [name, body] of [
     await load(page, { v: 1, h: HOST, t: [SEARCH] });
 
     expect(await page.evaluate(selector => document.querySelectorAll(selector).length, ATTRIBUTES)).toBe(0);
-    expect((await state(page)).records).toEqual([[250, 54, 7, "search_books"]]);
+    expect((await state(page)).records).toEqual([[250, 55, 4, "search_books"]]);
   });
 }
 
@@ -279,7 +283,7 @@ test("an invalid selector records ToolInvalidSelector", async ({ page }) => {
   await setup(page, SEARCH_FORM);
   await load(page, { v: 1, h: HOST, t: [{ ...SEARCH, f: "form[role=search]]" }] });
 
-  expect((await state(page)).records).toEqual([[250, 54, 9, "search_books"]]);
+  expect((await state(page)).records).toEqual([[250, 55, 6, "search_books"]]);
 });
 
 test("(i) stop disconnects every observer and removes every attribute Clarity added", async ({ page }) => {
@@ -294,7 +298,7 @@ test("(i) stop disconnects every observer and removes every attribute Clarity ad
   expect(await page.evaluate(selector => Array.from(document.querySelectorAll(selector)).map(e => e.outerHTML), ATTRIBUTES))
     .toEqual([`<form toolname="site_tool"></form>`]);
   await page.clock.runFor(20000);
-  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"]]);
+  expect((await state(page)).records).toEqual([[250, 55, 1, "search_books"]]);
 });
 
 test("(j) a second execution after restart reaches the same end state", async ({ page }) => {
@@ -311,7 +315,7 @@ test("(j) a second execution after restart reaches the same end state", async ({
   const secondState = await state(page);
   expect(secondState.observers).toBe(firstState.observers);
   expect(secondState.stops).toBe(1);
-  expect(secondState.records).toEqual([[250, 54, 4, "search_books"], [250, 54, 4, "search_books"]]);
+  expect(secondState.records).toEqual([[250, 55, 1, "search_books"], [250, 55, 1, "search_books"]]);
 });
 
 test("a module that runs before document.body exists annotates once the page loads", async ({ page }) => {
@@ -319,7 +323,7 @@ test("a module that runs before document.body exists annotates once the page loa
     `<script src="${origin}/clarity.webmcptools.js#${encodeRules({ v: 1, h: HOST, t: [SEARCH] })}"></script>`);
 
   expect(await annotated(page)).toEqual(["s"]);
-  expect(await state(page)).toMatchObject({ records: [[250, 54, 4, "search_books"]], body: 1 });
+  expect(await state(page)).toMatchObject({ records: [[250, 55, 1, "search_books"]], body: 1 });
 });
 
 test("a form revealed without node insertion before the deadline is annotated at the deadline", async ({ page }) => {
@@ -331,7 +335,7 @@ test("a form revealed without node insertion before the deadline is annotated at
   await page.clock.runFor(5100);
 
   expect(await annotated(page)).toEqual(["s"]);
-  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"]]);
+  expect((await state(page)).records).toEqual([[250, 55, 1, "search_books"]]);
 });
 
 test("stop restores site-owned attribute values and leaves untouched attributes in place", async ({ page }) => {
@@ -347,17 +351,17 @@ test("stop restores site-owned attribute values and leaves untouched attributes 
 });
 
 for (const [name, outside, expected] of [
-  ["annotates a form whose input is associated through the form attribute", `<input name="q" form="s">`, 4],
+  ["annotates a form whose input is associated through the form attribute", `<input name="q" form="s">`, 1],
   ["records ToolDrift for an unlisted required control associated through the form attribute",
-    `<input name="q" form="s"><input name="company" form="s" required>`, 7],
+    `<input name="q" form="s"><input name="company" form="s" required>`, 4],
 ]) {
   test(`${name}`, async ({ page }) => {
     await setup(page, `<form id="s" class="search"><button>Go</button></form>${outside}`);
     await load(page, { v: 1, h: HOST, t: [SEARCH] });
 
-    expect((await state(page)).records).toEqual([[250, 54, expected, "search_books"]]);
+    expect((await state(page)).records).toEqual([[250, 55, expected, "search_books"]]);
     expect(await page.evaluate(() => document.querySelector("input[name=q]").getAttribute("toolparamdescription")))
-      .toBe(expected === 4 ? "Search keywords" : null);
+      .toBe(expected === 1 ? "Search keywords" : null);
   });
 }
 
@@ -372,7 +376,7 @@ test("a structural change while the annotated form is hidden withdraws the tool 
   await page.clock.runFor(200);
 
   expect(await annotated(page)).toEqual([]);
-  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"], [250, 54, 7, "search_books"]]);
+  expect((await state(page)).records).toEqual([[250, 55, 1, "search_books"], [250, 55, 4, "search_books"]]);
 });
 
 test("a Clarity attribute rewritten while the form is hidden withdraws the tool with ToolFrameworkConflict", async ({ page }) => {
@@ -386,7 +390,7 @@ test("a Clarity attribute rewritten while the form is hidden withdraws the tool 
   await page.clock.runFor(200);
 
   expect(await annotated(page)).toEqual([]);
-  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"], [250, 54, 8, "search_books"]]);
+  expect((await state(page)).records).toEqual([[250, 55, 1, "search_books"], [250, 55, 5, "search_books"]]);
 });
 
 test("a named fieldset need not be listed", async ({ page }) => {
@@ -407,7 +411,7 @@ test("a described control replaced by a new node of the same name withdraws the 
   });
 
   expect(await annotated(page)).toEqual([]);
-  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"], [250, 54, 7, "search_books"]]);
+  expect((await state(page)).records).toEqual([[250, 55, 1, "search_books"], [250, 55, 4, "search_books"]]);
 });
 
 test("a text-only change inside an annotated form does not re-verify it", async ({ page }) => {
@@ -420,5 +424,47 @@ test("a text-only change inside an annotated form does not re-verify it", async 
   await page.evaluate(() => document.getElementById("hint").textContent = "3 characters left");
 
   expect(await annotated(page)).toEqual(["s"]);
-  expect((await state(page)).records).toEqual([[250, 54, 4, "search_books"]]);
+  expect((await state(page)).records).toEqual([[250, 55, 1, "search_books"]]);
+});
+
+test("sends one cost summary when the module settles at the deadline", async ({ page }) => {
+  await setup(page, SEARCH_FORM);
+  await load(page, { v: 1, h: HOST, t: [SEARCH] });
+  expect((await state(page)).summaries).toEqual([]);
+
+  await page.clock.runFor(10100);
+  await page.evaluate(() => window.fixture.stops.splice(0).forEach(stop => stop()));
+
+  const summaries = (await state(page)).summaries;
+  expect(summaries).toHaveLength(1);
+  const summary = summaries[0];
+  // [time, Event.WebMcpTools, Summary, duration, checks (load + deadline), observers (body + guard), annotated]
+  expect(summary.slice(0, 3)).toEqual([250, 55, 8]);
+  expect(summary[3]).toBeGreaterThanOrEqual(0);
+  expect(summary.slice(4)).toEqual([2, 2, 1]);
+});
+
+test("waits for the click re-arm window before summarizing, and summarizes on stop", async ({ page }) => {
+  await setup(page, "<main></main>");
+  await load(page, { v: 1, h: HOST, t: [SEARCH] });
+
+  await page.clock.runFor(10100);
+  expect(await state(page)).toMatchObject({ records: [[250, 55, 3, "search_books"]], summaries: [] });
+
+  await page.evaluate(() => window.fixture.stops.splice(0).forEach(stop => stop()));
+  const summaries = (await state(page)).summaries;
+  expect(summaries).toHaveLength(1);
+  expect(summaries[0].slice(4)).toEqual([2, 1, 0]);
+});
+
+test("the summary counts only tools still annotated when it is sent", async ({ page }) => {
+  await setup(page, SEARCH_FORM.replace("<form", `<form id="s"`));
+  await load(page, { v: 1, h: HOST, t: [SEARCH] });
+
+  await page.evaluate(() => document.getElementById("s").removeAttribute("toolname"));
+  await page.clock.runFor(10100);
+
+  const summaries = (await state(page)).summaries;
+  expect(summaries).toHaveLength(1);
+  expect(summaries[0][6]).toBe(0);
 });

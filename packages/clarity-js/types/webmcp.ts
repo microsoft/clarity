@@ -7,13 +7,6 @@ export const enum Action {
   ToolActivated = 1,
   ToolCancel = 2,
   UsageCapped = 3,
-  ToolAnnotated = 4,
-  ToolNativePresent = 5,
-  ToolNotFound = 6,
-  ToolDrift = 7,
-  ToolFrameworkConflict = 8,
-  ToolInvalidSelector = 9,
-  ToolAmbiguous = 10,
 }
 
 // Shopify WebMCP reference: https://shopify.dev/docs/api/web-mcp
@@ -36,18 +29,25 @@ export const WebMCPToolIds = {
 
 export type WebMcpRecord =
   | [action: Action.ToolActivated | Action.ToolCancel, name: string | number]
-  | [action: Action.UsageCapped]
-  | [action: OutcomeAction, name: string];
+  | [action: Action.UsageCapped];
 
-// Outcomes of runtime tool annotation by clarity.webmcptools.js, not agent usage.
-export type OutcomeAction =
-  | Action.ToolAnnotated
-  | Action.ToolNativePresent
-  | Action.ToolNotFound
-  | Action.ToolDrift
-  | Action.ToolFrameworkConflict
-  | Action.ToolInvalidSelector
-  | Action.ToolAmbiguous;
+// Records of the tools module (clarity.webmcptools.js), sent as Event.WebMcpTools: Clarity's setup of tools, not agent usage.
+export const enum ToolRecord {
+  Annotated = 1,
+  NativePresent = 2,
+  NotFound = 3,
+  Drift = 4,
+  FrameworkConflict = 5,
+  InvalidSelector = 6,
+  Ambiguous = 7,
+  Summary = 8, // Not an outcome: one per-page summary of the module's own cost.
+}
+
+export type ToolOutcome = Exclude<ToolRecord, ToolRecord.Summary>;
+
+export type WebMcpToolsRecord =
+  | [record: ToolOutcome, name: string]
+  | [record: ToolRecord.Summary, duration: number, checks: number, observers: number, annotated: number];
 
 // Rules contract carried in the tools module URL fragment (one-letter keys keep it small).
 export interface ToolRules {
