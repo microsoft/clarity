@@ -34,10 +34,10 @@ test.describe('Masking Tests', () => {
         expect(click.data.text).toBe("Hello ▪▪▪▫▪");
         expect(input.data.value).toBe("••••• •••• •••• ••••");
         expect(group.length).toBe(2);
-        // Search change - we should captured mangled input and hash
+        // Search change - we should capture mangled input without a checksum
         expect(group[0].data.type).toBe("search");
         expect(group[0].data.value).toBe("••••• •••• •••• ••••");
-        expect(group[0].data.checksum).toBe("oxedq");
+        expect(group[0].data.checksum).toBe("");
         // Password change - we should capture placeholder value and empty hash
         expect(group[1].data.type).toBe("password");
         expect(group[1].data.value).toBe("••••");
@@ -56,6 +56,7 @@ test.describe('Masking Tests', () => {
         const click = clicks(decoded)[0];
         const input = inputs(decoded)[0];
         const option = text(decoded, "option1");
+        const group = changes(decoded);
 
         // All fields are randomized and masked
         expect(heading).toBe("• ••••• ••••• ••••• ••••• •••••");
@@ -69,6 +70,9 @@ test.describe('Masking Tests', () => {
         // Clicked text and input value should also be masked in strict mode
         expect(click.data.text).toBe("••••• •••• ••••");
         expect(input.data.value).toBe("••••• •••• •••• ••••");
+        expect(group.length).toBe(2);
+        expect(group[0].data.checksum).toBe("");
+        expect(group[1].data.checksum).toBe("");
     });
 
     test('should unmask non-sensitive text in relaxed mode', async ({ page }) => {
