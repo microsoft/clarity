@@ -1,4 +1,4 @@
-import { Action, OutcomeAction, ToolRule, ToolRules } from "@clarity-types/webmcp";
+import { Action, OutcomeAction, ToolInput, ToolRule, ToolRules } from "@clarity-types/webmcp";
 import { encode } from "../webmcp/encode";
 
 const enum Setting {
@@ -8,7 +8,6 @@ const enum Setting {
   MaxChecks = 20,
   Deadline = 10000,
   Rearm = 5000,
-  MaxReapply = 3,
 }
 
 interface Tool {
@@ -19,12 +18,15 @@ interface Tool {
   form: HTMLFormElement;
   fields: Element[];
   guard: MutationObserver;
-  reapplied: number;
 }
 
 const MARKER = "data-clarity-webmcp";
 const PARAM = "toolparamdescription";
-const FORM_ATTRIBUTES = ["toolname", "tooldescription", "toolautosubmit", MARKER];
+// Changes to these attributes, or to the form's children, re-verify an annotated form.
+const GUARDED = ["name", "type", "required", "form", "method", "action", "toolname", "tooldescription", "toolautosubmit", MARKER, PARAM];
+// Attributes that change a form's structure; Clarity's own attributes only signal a conflict.
+const STRUCTURAL = ["name", "type", "required", "form"];
+const UNLISTED = ["hidden", "button", "submit", "reset", "image"];
 
 // Rules travel in this script's URL fragment, which is only readable while the script first executes.
 const source = typeof document !== "undefined" && document.currentScript ? (document.currentScript as HTMLScriptElement).src : "";
@@ -146,15 +148,22 @@ function start(): void {
     }
 
     let seen = false;
+    let passed = 0;
+    let match: HTMLFormElement = null;
+    let matchFields: Element[] = null;
     for (let i = 0; i < candidates.length; i++) {
       if (!visible(candidates[i], true)) { continue; }
       seen = true;
       const fields = verify(candidates[i], tool.rule);
-      if (fields) { return annotate(tool, candidates[i], fields); }
+      if (fields && passed++ === 0) {
+        match = candidates[i];
+        matchFields = fields;
+      }
     }
+    if (passed === 1) { return annotate(tool, match, matchFields); }
 
     // A tool that was annotated earlier waits for its re-mounted form instead of recording a second outcome.
-    if (seen && !tool.decided) { close(tool, Action.ToolDrift); }
+    if (seen && !tool.decided) { close(tool, passed > 1 ? Action.ToolAmbiguous : Action.ToolDrift); }
   }
 
   function claimed(tool: Tool, form: HTMLFormElement): boolean {
@@ -169,10 +178,11 @@ function start(): void {
     tool.form = form;
     tool.fields = fields;
     apply(tool);
-    tool.guard = new MutationObserver(wrap((): void => guarded(tool)));
-    tool.guard.observe(form, { attributes: true, attributeFilter: FORM_ATTRIBUTES });
+    tool.guard = new MutationObserver(wrap((records: MutationRecord[]): void => guarded(tool, records)));
+    tool.guard.observe(form, { childList: true, subtree: true, attributes: true, attributeFilter: GUARDED });
     for (let i = 0; i < fields.length; i++) {
-      if (fields[i]) { tool.guard.observe(fields[i], { attributes: true, attributeFilter: [PARAM] }); }
+      // Controls associated through the form attribute live outside the form's subtree.
+      if (fields[i] && !form.contains(fields[i])) { tool.guard.observe(fields[i], { attributes: true, attributeFilter: GUARDED }); }
     }
     if (!tool.decided || tool.missing) {
       tool.missing = false;
@@ -187,7 +197,7 @@ function start(): void {
     set(tool.form, "toolautosubmit", "");
     set(tool.form, MARKER, "1");
     for (let i = 0; i < tool.fields.length; i++) {
-      if (tool.fields[i]) { set(tool.fields[i], PARAM, rule.i[i][1]); }
+      if (tool.fields[i]) { set(tool.fields[i], PARAM, rule.i[i][2]); }
     }
     // Mutation callbacks are asynchronous, so drop the records of our own writes here.
     if (tool.guard) { tool.guard.takeRecords(); }
@@ -202,19 +212,43 @@ function start(): void {
     }
   }
 
-  function guarded(tool: Tool): void {
-    if (tool.closed) { return; }
-    const fields = verify(tool.form, tool.rule);
-    if (fields && tool.reapplied < Setting.MaxReapply) {
-      tool.reapplied++;
-      tool.fields = fields;
-      apply(tool);
+  // Fails closed without repair: any external change that removes our attributes or breaks the fingerprint withdraws the tool.
+  function guarded(tool: Tool, records: MutationRecord[]): void {
+    // Text-only changes, such as validation messages or character counters, cannot change the form's structure.
+    const changes = records.concat(tool.guard.takeRecords()).filter((change: MutationRecord): boolean => change.type !== "childList"
+      || hasElement(change.addedNodes) || hasElement(change.removedNodes));
+    if (tool.closed || changes.length === 0) { return; }
+
+    // A hidden or detached form cannot be verified, and nothing re-verifies it later, so a structural change withdraws it.
+    if (!tool.form.isConnected || !visible(tool.form, true)) {
+      if (!intact(tool)) { return withdraw(tool, Action.ToolFrameworkConflict); }
+      if (changes.some((change: MutationRecord): boolean => change.type === "childList" || STRUCTURAL.indexOf(change.attributeName) >= 0)) {
+        withdraw(tool, Action.ToolDrift);
+      }
       return;
     }
 
+    if (!intact(tool)) { return withdraw(tool, Action.ToolFrameworkConflict); }
+    // A described control replaced by a new node of the same name would lose its description.
+    const fields = verify(tool.form, tool.rule);
+    if (!fields || fields.some((field: Element, i: number): boolean => field !== tool.fields[i])) { withdraw(tool, Action.ToolDrift); }
+  }
+
+  function withdraw(tool: Tool, action: OutcomeAction): void {
     tool.guard.disconnect();
     clean([tool.form].concat(tool.fields));
-    close(tool, fields ? Action.ToolFrameworkConflict : Action.ToolDrift);
+    close(tool, action);
+  }
+
+  function intact(tool: Tool): boolean {
+    const form = tool.form;
+    const rule = tool.rule;
+    if (form.getAttribute("toolname") !== rule.n || form.getAttribute("tooldescription") !== rule.d
+      || !form.hasAttribute("toolautosubmit") || form.getAttribute(MARKER) !== "1") { return false; }
+    for (let i = 0; i < tool.fields.length; i++) {
+      if (tool.fields[i] && tool.fields[i].getAttribute(PARAM) !== rule.i[i][2]) { return false; }
+    }
+    return true;
   }
 
   function loaded(): void {
@@ -314,7 +348,9 @@ function parse(src: string): Tool[] {
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) { bytes[i] = binary.charCodeAt(i); }
     const rules: ToolRules = JSON.parse(new TextDecoder().decode(bytes));
-    if (rules.v !== Setting.Version || !Array.isArray(rules.t)) { return tools; }
+    // Rules are bound to one host, so a copied or proxied page never receives them.
+    if (rules.v !== Setting.Version || typeof rules.h !== "string" || !rules.h || host(location.hostname) !== rules.h
+      || !Array.isArray(rules.t)) { return tools; }
 
     const path = normalize(location.pathname);
     const names: string[] = [];
@@ -322,7 +358,7 @@ function parse(src: string): Tool[] {
       const rule = rules.t[i];
       if (valid(rule) && names.indexOf(rule.n) < 0 && (!rule.u || rule.u.some((u: string): boolean => matches(u, path)))) {
         names.push(rule.n);
-        tools.push({ rule, decided: false, missing: false, closed: false, form: null, fields: [], guard: null, reapplied: 0 });
+        tools.push({ rule, decided: false, missing: false, closed: false, form: null, fields: [], guard: null });
       }
     }
   } catch {
@@ -337,10 +373,22 @@ function valid(rule: ToolRule): boolean {
     && typeof rule.d === "string"
     && typeof rule.f === "string" && rule.f.length > 0
     && Array.isArray(rule.i) && rule.i.length > 0
-    && rule.i.every((input: [string, string?]): boolean => Array.isArray(input)
+    && rule.i.every((input: ToolInput): boolean => Array.isArray(input)
       && typeof input[0] === "string" && input[0].length > 0
-      && (input[1] === undefined || typeof input[1] === "string"))
+      && (input[1] === 0 || input[1] === 1)
+      && (input[2] === undefined || typeof input[2] === "string"))
     && (rule.u === undefined || (Array.isArray(rule.u) && rule.u.every((u: string): boolean => typeof u === "string")));
+}
+
+function hasElement(nodes: NodeList): boolean {
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i] instanceof Element) { return true; }
+  }
+  return false;
+}
+
+function host(hostname: string): string {
+  return hostname.toLowerCase().replace(/^www\./, "");
 }
 
 function normalize(path: string): string {
@@ -362,24 +410,27 @@ function verify(form: HTMLFormElement, rule: ToolRule): Element[] {
   // form.elements also includes controls associated through their form attribute.
   const elements = form.elements;
   for (let i = 0; i < rule.i.length; i++) {
-    const controls: Element[] = [];
+    const controls: HTMLInputElement[] = [];
     for (let j = 0; j < elements.length; j++) {
-      if ((elements[j] as HTMLInputElement).name === rule.i[i][0] && visible(elements[j], false)) { controls.push(elements[j]); }
+      const control = elements[j] as HTMLInputElement;
+      if (control.name === rule.i[i][0] && visible(control, false)) { controls.push(control); }
     }
-    if (controls.length === 0) { return null; }
+    if (controls.length === 0
+      || controls.some((control: HTMLInputElement): boolean => control.required) !== (rule.i[i][1] === 1)) { return null; }
     if (controls.length > 1) {
-      const type = (controls[0] as HTMLInputElement).type;
+      const type = controls[0].type;
       const group = (type === "radio" || type === "checkbox")
-        && controls.every((control: Element): boolean => (control as HTMLInputElement).type === type);
+        && controls.every((control: HTMLInputElement): boolean => control.type === type);
       if (!group) { return null; }
     }
-    fields.push(rule.i[i][1] ? controls[0] : null);
+    fields.push(rule.i[i][2] ? controls[0] : null);
   }
 
+  // Every other visible named input, select, or textarea must be listed; hidden inputs and buttons are not tool parameters.
   for (let i = 0; i < elements.length; i++) {
-    const name = (elements[i] as HTMLInputElement).name;
-    if (elements[i].hasAttribute("required") && visible(elements[i], false)
-      && !rule.i.some((input: [string, string?]): boolean => input[0] === name)) { return null; }
+    const control = elements[i] as HTMLInputElement;
+    if (control.name && /^(INPUT|SELECT|TEXTAREA)$/.test(control.tagName) && UNLISTED.indexOf(control.type) < 0 && visible(control, false)
+      && !rule.i.some((input: ToolInput): boolean => input[0] === control.name)) { return null; }
   }
   return fields;
 }

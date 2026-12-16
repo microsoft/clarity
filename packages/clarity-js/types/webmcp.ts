@@ -13,6 +13,7 @@ export const enum Action {
   ToolDrift = 7,
   ToolFrameworkConflict = 8,
   ToolInvalidSelector = 9,
+  ToolAmbiguous = 10,
 }
 
 // Shopify WebMCP reference: https://shopify.dev/docs/api/web-mcp
@@ -45,11 +46,13 @@ export type OutcomeAction =
   | Action.ToolNotFound
   | Action.ToolDrift
   | Action.ToolFrameworkConflict
-  | Action.ToolInvalidSelector;
+  | Action.ToolInvalidSelector
+  | Action.ToolAmbiguous;
 
 // Rules contract carried in the tools module URL fragment (one-letter keys keep it small).
 export interface ToolRules {
   v: number;
+  h: string;
   t: ToolRule[];
 }
 
@@ -58,8 +61,11 @@ export interface ToolRule {
   n: string;
   d: string;
   f: string;
-  i: [string, string?][];
+  i: ToolInput[];
 }
+
+// [name, required (0 or 1), description?]
+export type ToolInput = [string, number, string?];
 
 export type ToolEvent = Event & {
   toolName?: unknown;
