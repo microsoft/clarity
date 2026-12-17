@@ -677,13 +677,16 @@ export class LayoutHelper {
             if (attributes[attribute] !== undefined) {
                 try {
                     let v = attributes[attribute];
+                    let iframeAttribute = tag === Constant.IFrameTag ? attribute.toLowerCase() : attribute;
                     if (attribute.indexOf("xlink:") === 0) {
                         node.setAttributeNS("http://www.w3.org/1999/xlink", attribute, v);
                     } else if (attribute.indexOf(Layout.Constant.SameOrigin) === 0) {
                         sameorigin = true;
                     } else if (attribute.indexOf("*") === 0) {
                         // Do nothing if we encounter internal Clarity attributes
-                    } else if (tag === Constant.IFrameTag && (attribute.indexOf("src") === 0 || attribute.indexOf("allow") === 0) || attribute === "sandbox") {
+                    } else if ((tag === Constant.IFrameTag &&
+                        (iframeAttribute.indexOf("src") === 0 || iframeAttribute.indexOf("allow") === 0)) ||
+                        attribute === "sandbox") {
                         node.setAttribute(`data-clarity-${attribute}`, v);
                     } else if (tag === Constant.ImageTag && attribute.indexOf("src") === 0 && ((v === null || v.length === 0 || v?.startsWith('blob:')))) {
                         if (this.vNext) {
