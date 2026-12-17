@@ -100,3 +100,36 @@ test("keeps script preload updates inert and restores non-script resource links"
         "https://resources.invalid/style", "https://resources.invalid/font", "https://resources.invalid/image"
     ]);
 });
+
+test("keeps mixed-case iframe source attributes inert", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+        const api = (window as Window & { clarity: { visualize: typeof import("@src/clarity") } }).clarity.visualize;
+        const visualizer = await api.setup(window, { version: "0.8.81" });
+        const layout = visualizer.layout;
+        const results: { active: string | null; inert: string | null }[] = [];
+        layout.nodes[1] = document.body;
+        for (const [index, event] of [5, 6].entries()) {
+            const attribute = event === 5 ? "SRCDOC" : "SrcDoc";
+            const id = index + 2;
+            layout.markup({
+                time: index,
+                event,
+                data: [{
+                    id, parent: 1, previous: index === 0 ? null : id - 1, tag: "IFRAME",
+                    attributes: { [attribute]: "inert" }
+                }]
+            });
+            const iframe = layout.element(id) as HTMLIFrameElement;
+            results.push({
+                active: iframe.getAttribute("srcdoc"),
+                inert: iframe.getAttribute("data-clarity-srcdoc")
+            });
+        }
+        return results;
+    });
+
+    expect(result).toEqual([
+        { active: null, inert: "inert" },
+        { active: null, inert: "inert" }
+    ]);
+});
