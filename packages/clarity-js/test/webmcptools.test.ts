@@ -481,10 +481,10 @@ test("sends one cost summary when the module settles at the deadline", async ({ 
   const summaries = (await state(page)).summaries;
   expect(summaries).toHaveLength(1);
   const summary = summaries[0];
-  // [time, Event.WebMcpTools, Summary, duration, checks (load + deadline), observers (body + guard), annotated]
+  // [time, Event.WebMcpTools, Summary, duration, checks (load + deadline), observers (body + guard), annotated, mutations, nodes]
   expect(summary.slice(0, 3)).toEqual([250, 55, 8]);
   expect(summary[3]).toBeGreaterThanOrEqual(0);
-  expect(summary.slice(4)).toEqual([2, 2, 1]);
+  expect(summary.slice(4)).toEqual([2, 2, 1, 0, 0]);
 });
 
 test("waits for the click re-arm window before summarizing, and summarizes on stop", async ({ page }) => {
@@ -497,7 +497,47 @@ test("waits for the click re-arm window before summarizing, and summarizes on st
   await page.evaluate(() => window.fixture.stops.splice(0).forEach(stop => stop()));
   const summaries = (await state(page)).summaries;
   expect(summaries).toHaveLength(1);
-  expect(summaries[0].slice(4)).toEqual([2, 1, 0]);
+  expect(summaries[0].slice(4)).toEqual([2, 1, 0, 0, 0]);
+});
+
+test("the page observer disconnects after five mutation callbacks and the deadline check still runs", async ({ page }) => {
+  await setup(page, "<main></main>");
+  await load(page, { v: 1, h: HOST, t: [SEARCH] });
+
+  for (let i = 0; i < 5; i++) {
+    await page.evaluate(() => document.querySelector("main").appendChild(document.createElement("p")));
+  }
+  expect((await state(page)).body).toBe(0);
+
+  await page.evaluate(form => document.querySelector("main").insertAdjacentHTML("beforeend", form), SEARCH_FORM.replace("<form", `<form id="late"`));
+  await page.clock.runFor(200);
+  expect(await annotated(page)).toEqual([]);
+
+  await page.clock.runFor(10000);
+  expect(await annotated(page)).toEqual(["late"]);
+  const after = await state(page);
+  expect(after.records).toEqual([[250, 55, 1, "search_books"]]);
+  // checks (start + deadline), observers (body + guard), annotated, mutations, nodes
+  expect(after.summaries[0].slice(4)).toEqual([2, 2, 1, 5, 5]);
+});
+
+test("the module stops and removes its attributes once its work exceeds the time budget", async ({ page }) => {
+  await setup(page, SEARCH_FORM.replace("<form", `<form id="s"`));
+  await load(page, { v: 1, h: HOST, t: [SEARCH] });
+  expect(await annotated(page)).toEqual(["s"]);
+
+  // Each wrapped callback now appears to take 30 ms; the second one passes the 50 ms budget.
+  await page.evaluate(() => { let now = 0; performance.now = (): number => (now += 30); });
+  await page.evaluate(() => document.body.appendChild(document.createElement("p")));
+  expect(await annotated(page)).toEqual(["s"]);
+  await page.evaluate(() => document.body.appendChild(document.createElement("p")));
+
+  expect(await annotated(page)).toEqual([]);
+  expect(await page.evaluate(selector => document.querySelectorAll(selector).length, ATTRIBUTES)).toBe(0);
+  const after = await state(page);
+  expect(after.observers).toBe(0);
+  expect(after.summaries).toHaveLength(1);
+  expect(after.summaries[0][3]).toBeGreaterThan(50);
 });
 
 test("the summary counts only tools still annotated when it is sent", async ({ page }) => {

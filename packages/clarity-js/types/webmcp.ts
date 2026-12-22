@@ -47,7 +47,7 @@ export type ToolOutcome = Exclude<ToolRecord, ToolRecord.Summary>;
 
 export type WebMcpToolsRecord =
   | [record: ToolOutcome, name: string]
-  | [record: ToolRecord.Summary, duration: number, checks: number, observers: number, annotated: number];
+  | [record: ToolRecord.Summary, duration: number, checks: number, observers: number, annotated: number, mutations: number, nodes: number];
 
 // Rules contract carried in the tools module URL fragment (one-letter keys keep it small).
 export interface ToolRules {

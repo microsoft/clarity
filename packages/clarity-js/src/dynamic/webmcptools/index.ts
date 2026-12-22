@@ -5,7 +5,10 @@ const enum Setting {
   Version = 1,
   MaxNameLength = 128, // Same limit as the passive WebMCP module.
   Debounce = 150,
-  MaxChecks = 20,
+  // Hard budgets per page, including the click re-arm window.
+  MaxChecks = 10,
+  MaxMutations = 5,
+  MaxDuration = 50,
   Deadline = 10000,
   Rearm = 5000,
 }
@@ -62,9 +65,11 @@ function start(): void {
   let deadline: number = null;
   let checks = 0;
   let rearmed = false;
-  // Per-page cost summary: milliseconds of module work and observers created.
+  // Per-page cost summary: milliseconds of module work, observers created, body mutation callbacks, and added elements inspected.
   let duration = 0;
   let observers = 0;
+  let mutations = 0;
+  let nodes = 0;
   let summarized = false;
 
   const started = performance.now();
@@ -83,7 +88,7 @@ function start(): void {
   } catch {
     stop();
   }
-  duration += performance.now() - started;
+  spent(performance.now() - started);
 
   function wrap<T>(fn: (value: T) => void): (value: T) => void {
     return (value: T): void => {
@@ -93,31 +98,46 @@ function start(): void {
       } catch {
         stop();
       }
-      duration += performance.now() - begin;
+      spent(performance.now() - begin);
     };
   }
 
+  // Past the time budget the module stops entirely: observers disconnect and Clarity's attributes are removed.
+  function spent(ms: number): void {
+    duration += ms;
+    if (duration > Setting.MaxDuration && initialized) { stop(); }
+  }
+
   function observe(): void {
-    if (document.body && (rearmed || checks < Setting.MaxChecks)) {
+    if (document.body && checks < Setting.MaxChecks && mutations < Setting.MaxMutations) {
       observers++;
       observer = new MutationObserver(onMutation);
       observer.observe(document.body, { childList: true, subtree: true });
     }
   }
 
-  function disconnect(): void {
+  // Stops watching the page; a check already scheduled still runs.
+  function unobserve(): void {
     if (observer) { observer.disconnect(); }
     observer = null;
+  }
+
+  function disconnect(): void {
+    unobserve();
     window.clearTimeout(debounce);
     debounce = null;
   }
 
   function mutated(records: MutationRecord[]): void {
+    if (++mutations >= Setting.MaxMutations) { unobserve(); }
     for (let i = 0; i < records.length; i++) {
       const added = records[i].addedNodes;
       for (let j = 0; j < added.length; j++) {
         const node = added[j];
-        if (node instanceof Element && (node.tagName === "FORM" || node.querySelector("form"))) {
+        if (!(node instanceof Element)) { continue; }
+        nodes++;
+        // An element without children cannot contain a form.
+        if (node.tagName === "FORM" || (node.firstElementChild && node.querySelector("form"))) {
           window.clearTimeout(debounce);
           debounce = window.setTimeout(onCheck, Setting.Debounce);
           return;
@@ -128,12 +148,12 @@ function start(): void {
 
   function check(): void {
     debounce = null;
+    if (checks >= Setting.MaxChecks) { return; }
     checks++;
     for (let i = 0; i < tools.length; i++) {
       evaluate(tools[i]);
     }
-    // The click re-arm window keeps observing until it ends; the window itself is the bound.
-    if (checks >= Setting.MaxChecks && !rearmed) { disconnect(); }
+    if (checks >= Setting.MaxChecks) { disconnect(); }
   }
 
   function evaluate(tool: Tool): void {
@@ -294,7 +314,8 @@ function start(): void {
         record(tools[i], ToolRecord.NotFound);
       }
     }
-    if (pending) {
+    // A click can still reveal a form only while the check budget lasts.
+    if (pending && checks < Setting.MaxChecks) {
       window.addEventListener("click", onClick, { capture: true, passive: true, once: true });
     } else {
       summarize();
@@ -309,7 +330,7 @@ function start(): void {
     for (let i = 0; i < tools.length; i++) {
       if (tools[i].form && !tools[i].closed) { annotated++; }
     }
-    encode(ToolRecord.Summary, Math.round(duration), checks, observers, annotated);
+    encode(ToolRecord.Summary, Math.round(duration), checks, observers, annotated, mutations, nodes);
   }
 
   function clicked(): void {
