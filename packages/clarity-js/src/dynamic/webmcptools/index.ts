@@ -5,18 +5,16 @@ const enum Setting {
   Version = 1,
   MaxNameLength = 128, // Same limit as the passive WebMCP module.
   Debounce = 150,
-  // Hard budgets per page, including the click re-arm window.
+  // Hard budgets per page.
   MaxChecks = 10,
   MaxMutations = 5,
   MaxDuration = 50,
   Deadline = 5000,
-  Rearm = 5000,
 }
 
 interface Tool {
   rule: ToolRule;
   decided: boolean;
-  missing: boolean;
   closed: boolean;
   form: HTMLFormElement;
   fields: Element[];
@@ -58,13 +56,11 @@ function start(): void {
   const onCheck = wrap(check);
   const onLoad = wrap(loaded);
   const onExpire = wrap(expired);
-  const onClick = wrap(clicked);
   let measured: (fn: (value: unknown) => void, value: unknown) => void;
   let observer: MutationObserver = null;
   let debounce: number = null;
   let deadline: number = null;
   let checks = 0;
-  let rearmed = false;
   // Per-page cost summary: milliseconds of module work, observers created, body mutation callbacks, and added elements inspected.
   let duration = 0;
   let observers = 0;
@@ -214,10 +210,7 @@ function start(): void {
       // Controls associated through the form attribute live outside the form's subtree.
       if (fields[i] && !form.contains(fields[i])) { tool.guard.observe(fields[i], { attributes: true, attributeFilter: GUARDED }); }
     }
-    if (!tool.decided || tool.missing) {
-      tool.missing = false;
-      record(tool, ToolRecord.Annotated);
-    }
+    if (!tool.decided) { record(tool, ToolRecord.Annotated); }
   }
 
   function apply(tool: Tool): void {
@@ -293,33 +286,14 @@ function start(): void {
 
   function expired(): void {
     deadline = null;
-    if (rearmed) {
-      // The re-arm window ends with one final check, for forms revealed without adding nodes.
-      window.clearTimeout(debounce);
-      check();
-      disconnect();
-      summarize();
-      return;
-    }
-
     // A final check catches forms added just before the deadline or revealed without adding nodes.
     window.clearTimeout(debounce);
     check();
     disconnect();
-    rearmed = true;
-    let pending = false;
     for (let i = 0; i < tools.length; i++) {
-      if (!tools[i].decided) {
-        tools[i].missing = pending = true;
-        record(tools[i], ToolRecord.NotFound);
-      }
+      if (!tools[i].decided) { close(tools[i], ToolRecord.NotFound); }
     }
-    // A click can still reveal a form only while the check budget lasts.
-    if (pending && checks < Setting.MaxChecks) {
-      window.addEventListener("click", onClick, { capture: true, passive: true, once: true });
-    } else {
-      summarize();
-    }
+    summarize();
   }
 
   // Sent once, when the module settles or stops, so its cost can be measured per page.
@@ -331,14 +305,6 @@ function start(): void {
       if (tools[i].form && !tools[i].closed) { annotated++; }
     }
     encode(ToolRecord.Summary, Math.round(duration), checks, observers, annotated, mutations, nodes);
-  }
-
-  function clicked(): void {
-    observe();
-    // Check after the site's own click handlers have run, e.g. after a modal opens.
-    window.clearTimeout(debounce);
-    debounce = window.setTimeout(onCheck, Setting.Debounce);
-    deadline = window.setTimeout(onExpire, Setting.Rearm);
   }
 
   function close(tool: Tool, action: ToolOutcome): void {
@@ -376,7 +342,6 @@ function start(): void {
     window.clearTimeout(deadline);
     deadline = null;
     window.removeEventListener("load", onLoad);
-    window.removeEventListener("click", onClick, true);
     for (let i = 0; i < tools.length; i++) {
       if (tools[i].guard) { tools[i].guard.disconnect(); }
       tools[i].closed = true;
@@ -406,7 +371,7 @@ function parse(src: string): Tool[] {
       const rule = rules.t[i];
       if (valid(rule) && names.indexOf(rule.n) < 0 && (!rule.u || rule.u.some((u: string): boolean => matches(u, path)))) {
         names.push(rule.n);
-        tools.push({ rule, decided: false, missing: false, closed: false, form: null, fields: [], guard: null });
+        tools.push({ rule, decided: false, closed: false, form: null, fields: [], guard: null });
       }
     }
   } catch {

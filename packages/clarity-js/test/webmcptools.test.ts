@@ -165,36 +165,16 @@ test("(c) a form inserted at +2s is annotated and the observer disconnects at th
   expect(after.records).toEqual([[250, 55, 1, "search_books"]]);
 });
 
-test("a missing form records ToolNotFound at the deadline, without waiting for a click", async ({ page }) => {
+test("a missing form records ToolNotFound and settles at the deadline without re-arming on click", async ({ page }) => {
   await setup(page, "<main></main>");
   await load(page, { v: 1, h: HOST, t: [SEARCH] });
 
   await page.clock.runFor(5100);
   expect(await state(page)).toMatchObject({ records: [[250, 55, 3, "search_books"]], body: 0 });
+  expect((await state(page)).summaries).toHaveLength(1);
   await page.mouse.click(1, 1);
-  expect((await state(page)).body).toBe(1);
-  await page.clock.runFor(5100);
-  expect(await state(page)).toMatchObject({ records: [[250, 55, 3, "search_books"]], body: 0 });
+  expect((await state(page)).body).toBe(0);
 });
-
-for (const delay of [0, 1000]) {
-  test(`a hidden modal form revealed ${delay} ms after a click records ToolNotFound then ToolAnnotated`, async ({ page }) => {
-    await setup(page, `<div id="modal" hidden>${SEARCH_FORM.replace("<form", `<form id="modal-form"`)}</div>`);
-    await page.evaluate(wait => document.addEventListener("click", () => {
-      const reveal = (): void => document.getElementById("modal").removeAttribute("hidden");
-      if (wait) { setTimeout(reveal, wait); } else { reveal(); }
-    }), delay);
-    await load(page, { v: 1, h: HOST, t: [SEARCH] });
-
-    await page.clock.runFor(10100);
-    expect(await annotated(page)).toEqual([]);
-    await page.mouse.click(1, 1);
-    await page.clock.runFor(5100);
-
-    expect(await annotated(page)).toEqual(["modal-form"]);
-    expect(await state(page)).toMatchObject({ records: [[250, 55, 3, "search_books"], [250, 55, 1, "search_books"]], body: 0 });
-  });
-}
 
 test("(d) a form replaced by a framework re-mount is annotated again", async ({ page }) => {
   await setup(page, SEARCH_FORM.replace("<form", `<form id="first"`));
@@ -487,17 +467,14 @@ test("sends one cost summary when the module settles at the deadline", async ({ 
   expect(summary.slice(4)).toEqual([2, 2, 1, 0, 0]);
 });
 
-test("waits for the click re-arm window before summarizing, and summarizes on stop", async ({ page }) => {
+test("summarizes on stop when stopped before the deadline", async ({ page }) => {
   await setup(page, "<main></main>");
   await load(page, { v: 1, h: HOST, t: [SEARCH] });
-
-  await page.clock.runFor(5100);
-  expect(await state(page)).toMatchObject({ records: [[250, 55, 3, "search_books"]], summaries: [] });
 
   await page.evaluate(() => window.fixture.stops.splice(0).forEach(stop => stop()));
   const summaries = (await state(page)).summaries;
   expect(summaries).toHaveLength(1);
-  expect(summaries[0].slice(4)).toEqual([2, 1, 0, 0, 0]);
+  expect(summaries[0].slice(4)).toEqual([1, 1, 0, 0, 0]);
 });
 
 test("the page observer disconnects after five mutation callbacks and the deadline check still runs", async ({ page }) => {
