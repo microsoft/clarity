@@ -169,7 +169,7 @@ test("a missing form records ToolNotFound at the deadline, without waiting for a
   await setup(page, "<main></main>");
   await load(page, { v: 1, h: HOST, t: [SEARCH] });
 
-  await page.clock.runFor(10100);
+  await page.clock.runFor(5100);
   expect(await state(page)).toMatchObject({ records: [[250, 55, 3, "search_books"]], body: 0 });
   await page.mouse.click(1, 1);
   expect((await state(page)).body).toBe(1);
@@ -330,9 +330,9 @@ test("a form revealed without node insertion before the deadline is annotated at
   await setup(page, `<div id="panel" hidden>${SEARCH_FORM.replace("<form", `<form id="s"`)}</div>`);
   await load(page, { v: 1, h: HOST, t: [SEARCH] });
 
-  await page.clock.runFor(5000);
+  await page.clock.runFor(2000);
   await page.evaluate(() => document.getElementById("panel").removeAttribute("hidden"));
-  await page.clock.runFor(5100);
+  await page.clock.runFor(3100);
 
   expect(await annotated(page)).toEqual(["s"]);
   expect((await state(page)).records).toEqual([[250, 55, 1, "search_books"]]);
@@ -491,7 +491,7 @@ test("waits for the click re-arm window before summarizing, and summarizes on st
   await setup(page, "<main></main>");
   await load(page, { v: 1, h: HOST, t: [SEARCH] });
 
-  await page.clock.runFor(10100);
+  await page.clock.runFor(5100);
   expect(await state(page)).toMatchObject({ records: [[250, 55, 3, "search_books"]], summaries: [] });
 
   await page.evaluate(() => window.fixture.stops.splice(0).forEach(stop => stop()));

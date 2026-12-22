@@ -9,7 +9,7 @@ const enum Setting {
   MaxChecks = 10,
   MaxMutations = 5,
   MaxDuration = 50,
-  Deadline = 10000,
+  Deadline = 5000,
   Rearm = 5000,
 }
 
