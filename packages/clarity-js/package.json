@@ -14,6 +14,7 @@
   "tidio": "build/dynamic/clarity.tidio.js",
   "crisp": "build/dynamic/clarity.crisp.js",
   "webmcp": "build/dynamic/clarity.webmcp.js",
+  "webmcptools": "build/dynamic/clarity.webmcptools.js",
   "types": "types/index.d.ts",
   "keywords": [
     "clarity",
