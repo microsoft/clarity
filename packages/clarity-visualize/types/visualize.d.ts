@@ -35,6 +35,9 @@ export type ResizeHandler  = (width: number, height: number) => void;
 export type ErrorLogger = (error: Error) => void;
 export type LinkHandler = (link: string, id: string, linkType: string) => string;
 export type ClickLogger = (args: IClickLoggerArgs) => void;
+// Fired when a hash resolves via the Alpha (fallback) selector map after the Beta lookup missed.
+// Used to measure how often the Alpha selector is still required.
+export type AlphaFallbackLogger = (hash: string) => void;
 export type StylesheetOutcomeHandler = (outcome: StylesheetOutcome) => void;
 
 export type StylesheetOutcomeStatus = "loaded" | "loaded-readable" | "failed" | "cancelled";
@@ -83,6 +86,7 @@ export interface Options {
     corsProxyStylesheets?: boolean;
     onstylesheet?: StylesheetOutcomeHandler;
     onclickMismatch?: ClickLogger;
+    onalphaFallback?: AlphaFallbackLogger;
     metadata?: HTMLElement;
     pointer?: boolean;
     canvas?: boolean;
@@ -97,6 +101,7 @@ export interface NodeData {
     parent: number;
     previous: number;
     position?: number;
+    alpha?: string;
     beta?: string;
 }
 
@@ -175,6 +180,7 @@ export const enum Constant {
     AdoptedStyleSheet = "clarity-adopted-style",
     CustomStyleTag = "clarity-custom-styles",
     Id = "data-clarity-id", 
+    HashAlpha = "data-clarity-hashalpha",
     HashBeta = "data-clarity-hashbeta",
     Hide = "data-clarity-hide",
     BlobUnavailable = "data-clarity-blob-hide",
