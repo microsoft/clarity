@@ -3,13 +3,15 @@ import { Constant, Selector, SelectorInput } from "../../types/layout";
 import { ExcludeClassNamesList } from "./constants";
 
 const excludeClassNames = ExcludeClassNamesList;
-let selectorMap: { [selector: string]: number[] } = {};
+let selectorMap: { [selector: string]: { [id: number]: number } } = {};
+let selectorCount: { [selector: string]: number } = {};
 
 export function reset(): void {
     selectorMap = {};
+    selectorCount = {};
 }
 
-export function get(input: SelectorInput, type: Selector): string {
+export function get(input: SelectorInput, type: Selector = Selector.Default): string {
     let a = input.attributes;
     let prefix = input.prefix ? input.prefix[type] : null;
     let suffix = type === Selector.Alpha ? Constant.Tilde + (input.position-1) : ":nth-of-type(" + input.position + ")";
@@ -35,9 +37,9 @@ export function get(input: SelectorInput, type: Selector): string {
                     // In Alpha mode, update selector to use class names, with relative positioning within the parent id container.
                     // If the node has valid class name(s) then drop relative positioning within the parent path to keep things simple.
                     let key = getDomPath(prefix) + input.tag + Constant.Dot + classes;
-                    if (!(key in selectorMap)) { selectorMap[key] = []; }
-                    if (!selectorMap[key].includes(input.id)) { selectorMap[key].push(input.id); }
-                    selector = key + Constant.Tilde + selectorMap[key].indexOf(input.id);
+                    if (!(key in selectorMap)) { selectorMap[key] = {}; selectorCount[key] = 0; }
+                    if (!(input.id in selectorMap[key])) { selectorMap[key][input.id] = selectorCount[key]++; }
+                    selector = key + Constant.Tilde + selectorMap[key][input.id];
                 } else {
                     // In Beta mode, we continue to look at query selectors in context of the full page
                     selector = prefix + input.tag + "." + classes + suffix

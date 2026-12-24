@@ -166,8 +166,12 @@ export class LayoutHelper {
 
     private addToHashMap = (data: DecodedLayout.DomData, parent: Node) => {
         // In case of selector collision, prefer the first inserted node
-        this.hashMapAlpha[data.hashAlpha] = this.get(data.hashAlpha, true) || parent;
-        this.hashMapBeta[data.hashBeta] = this.get(data.hashBeta, true) || parent;
+        this.hashMapAlpha[data.hashAlpha] = this.connected(this.hashMapAlpha, data.hashAlpha) || parent;
+        this.hashMapBeta[data.hashBeta] = this.connected(this.hashMapBeta, data.hashBeta) || parent;
+    }
+
+    private connected = (map: { [hash: string]: HTMLElement }, hash: string): HTMLElement => {
+        return hash in map && map[hash].isConnected ? map[hash] : null;
     }
 
     private resize = (el: HTMLElement, width: number, height: number): void => {
