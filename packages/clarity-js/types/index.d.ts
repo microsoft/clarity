@@ -21,7 +21,8 @@ interface Clarity {
 }
 
 interface Selector {
-  get: (input: Layout.SelectorInput) => string;
+  get: (input: Layout.SelectorInput, type?: Layout.Selector) => string;
+  reset: () => void;
 }
 
 interface Helper {
