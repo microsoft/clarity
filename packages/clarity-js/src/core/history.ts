@@ -62,7 +62,7 @@ function restart(): void {
 }
 
 function getCurrentUrl(): string {
-    return location.href ? location.href.replace(location.hash, Constant.Empty) : location.href;
+    return location.href ? location.href.split("#")[0] : location.href;
 }
 
 export function stop(): void {

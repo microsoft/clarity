@@ -149,4 +149,40 @@ test.describe('History Tests', () => {
         const delays = await page.evaluate(() => (window as any).__timeoutDelays) as number[];
         expect(delays).toContain(250);
     });
+
+    // Fragment-only changes, including a bare trailing # from <a href="#">, must not
+    // count as a new page or schedule a restart.
+    test('should ignore empty and named fragment changes in the current URL', async ({ page }) => {
+        const htmlPath = resolve(__dirname, './html/core.html');
+        const html = readFileSync(htmlPath, 'utf8');
+        const clarityJs = readFileSync(resolve(__dirname, '../packages/clarity-js/build/clarity.min.js'), 'utf8');
+        await page.goto(pathToFileURL(htmlPath).toString());
+        await page.setContent(html.replace('</body>', `
+            <script>
+              window.payloads = [];
+              window.__timeoutDelays = [];
+              const __nativeSetTimeout = window.setTimeout;
+              window.setTimeout = function (handler, timeout) {
+                if (typeof timeout === 'number') { window.__timeoutDelays.push(timeout); }
+                return __nativeSetTimeout.apply(this, arguments);
+              };
+              ${clarityJs};
+              clarity("start", { delay: 100, restart: 1234, projectId: "test", upload: (p) => { window.payloads.push(p); window.clarity("upgrade", "test"); } });
+            </script>
+            </body>
+        `));
+
+        await page.waitForFunction('window.payloads && window.payloads.length > 0', null, { timeout: 10000 });
+
+        await page.evaluate(() => {
+            (window as any).__timeoutDelays.length = 0;
+            history.pushState({}, "", location.pathname + "#");
+            history.pushState({}, "", location.pathname + "#section");
+            history.pushState({}, "", location.pathname + "#");
+        });
+
+        await page.waitForTimeout(500);
+        const delays = await page.evaluate(() => (window as any).__timeoutDelays) as number[];
+        expect(delays).not.toContain(1234);
+    });
 });
