@@ -1,4 +1,4 @@
-import { BooleanFlag, Code, Constant, Metric, Setting, Severity } from "@clarity-types/data";
+import { BooleanFlag, Code, Metric, Setting, Severity } from "@clarity-types/data";
 import * as clarity from "@src/clarity";
 import * as core from "@src/core";
 import config from "@src/core/config";
@@ -62,7 +62,7 @@ function restart(): void {
 }
 
 function getCurrentUrl(): string {
-    return location.href ? location.href.replace(location.hash, Constant.Empty) : location.href;
+    return location.href ? location.href.split("#")[0] : location.href;
 }
 
 export function stop(): void {
